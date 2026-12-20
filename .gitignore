@@ -1,0 +1,8 @@
+build*/
+third/
+models/
+logos/
+shots/
+*.log
+settings.ini
+package/

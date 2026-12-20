@@ -1,0 +1,1385 @@
+#version 440
+// One step of every particle: pulled home (its place in the cover), carried by a flow, thrown by
+// the beat, dropped by gravity. Each particle only touches itself.
+layout(local_size_x = 256) in;
+struct Particle { vec4 pos; vec4 vel; }; // pos.w: how free it is (0 at home .. 1), vel.w: its own random number
+struct Home { vec4 pos; vec4 col; };     // pos.w: kind (0 front, 1 behind, 2 dust)
+layout(std430, binding = 0) buffer PBuf { Particle p[]; } P;
+layout(std430, binding = 1) buffer H0Buf { Home h[]; } H0;
+layout(std430, binding = 2) buffer H1Buf { Home h[]; } H1;
+layout(std140, binding = 3) uniform U {
+    vec4 a; // time, dt, mix towards H1, frame number
+    vec4 b; // spring, damping, release, sand order
+    vec4 c; // flow strength, flow scale, flow speed, swirl
+    vec4 d; // burst, kick, gravity, floor
+    vec4 e; // home scale, depth scale, pull to the centre, count
+    vec4 f; // threads: amount, how many, length, which set
+    vec4 g; // the world around: amount, which shape, how long already, strands
+    vec4 h; // bass, lift of the cover, its width to its height, how far the eye went round
+    vec4 i; // the subject alone, unseen (0: the whole picture), eye's height, the subject's middle x y
+    vec4 j; // its middle z, half its width, its top, how many of all particles there are
+    vec4 k; // the artist's mark: is there one, the small one above the subject, how far the large one has come apart, the subject is not there
+    vec4 l; // the mark's height against its width, how far the music has carried us, how far things have melted into threads, how many beats have gone by (it glides from one to the next)
+    vec4 m; // the last two beats: how long ago, how strong
+    vec4 n; // the two galaxies: open, rolled over, lit, white (Look::twins); the feathers: Look::ring
+    vec4 o; // the ring of feathers: how far it leans, how long it is drawn; how many times there was surf; -
+    vec4 node[40], lamp[40]; // the balls of light joined by rods (Look::node, Look::lamp)
+} u;
+
+layout(binding = 4) uniform sampler2D body; // see CoverData::body
+layout(binding = 5) uniform sampler2D logo; // see Logo::points
+
+float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+vec3 hash3(float n) { return vec3(hash(n), hash(n + 17.3), hash(n + 59.1)); }
+
+// Divergence-free (an ABC flow, warped once): moves like smoke, never piles up.
+vec3 flow(vec3 q, float t)
+{
+    vec3 w = q + 0.6 * vec3(sin(q.y * 1.7 + t * 0.7), sin(q.z * 1.3 - t * 0.5), sin(q.x * 1.9 + t * 0.6));
+    vec3 v = vec3(sin(w.z) + cos(w.y), sin(w.x) + cos(w.z), sin(w.y) + cos(w.x));
+    vec3 w2 = w * 2.3 + 4.0;
+    v += 0.5 * vec3(sin(w2.z) + cos(w2.y), sin(w2.x) + cos(w2.z), sin(w2.y) + cos(w2.x));
+    return v;
+}
+
+// What a thing is, see Cover.h.
+float codeOf(float w) { return floor(w / 1024.0); }
+
+// Three numbers from 0 to 1 that have nothing to do with each other (hash3 has few different values, and they line up).
+vec3 rand3(float seed, uint k)
+{
+    uint d = floatBitsToUint(seed) + k * 0x9E3779B9u;
+    vec3 o;
+    for (int n = 0; n < 3; ++n) {
+        d = d * 747796405u + 2891336453u;
+        uint w = ((d >> ((d >> 28u) + 4u)) ^ d) * 277803737u;
+        o[n] = float((w ^ (w >> 22u)) >> 8u) / 16777216.0;
+    }
+    return o;
+}
+
+// A point of the artist's mark (its width from -1 to 1); z: 1 on its outline.
+vec3 markAt(float n)
+{
+    uint d = floatBitsToUint(n) * 747796405u + 2891336453u; // hash() has too few different values for this
+    uint h = ((d >> ((d >> 28u) + 4u)) ^ d) * 277803737u;
+    int at = int((h ^ (h >> 22u)) & 16383u);
+    return texelFetch(logo, ivec2(at & 127, at >> 7), 0).xyz;
+}
+
+// Dust that fills the whole place and is blown up and away, curling a little.
+vec3 dustAt(float seed, float carried)
+{
+    vec3 r = rand3(seed, 57u);
+    vec3 p = vec3((r.x - 0.5) * 7.4, mod(r.y * 4.4 + carried * (0.12 + 0.10 * hash(seed * 31.0)), 4.4) - 2.0, r.z * 3.0 - 2.7);
+    return p + flow(p * 0.8, carried * 0.12) * 0.10 + flow(p * 2.7, carried * 0.2) * 0.03;
+}
+
+const float MARKY = -0.12; // how high it stands
+float markWide() { return min(1.9, 0.82 / max(u.l.x, 0.05)); }
+
+// Deep places turn with us, most of the way: where they lead to stays in the middle of the picture.
+vec3 withUs(vec3 p)
+{
+    float a = u.h.w * 0.85, b = -u.i.y * 0.85;
+    p.yz = vec2(p.y * cos(b) - p.z * sin(b), p.y * sin(b) + p.z * cos(b));
+    p.xz = vec2(p.x * cos(a) + p.z * sin(a), p.z * cos(a) - p.x * sin(a));
+    return p;
+}
+
+// 33:23 of the show: white filaments burst out of one point, and what is left of them closes to a small ring, which then grows.
+float holeSize(float age) { return mix(0.16, 1.0, 1.0 - pow(1.0 - clamp((age - 0.7) / 2.8, 0.0, 1.0), 2.6)); }
+float holeBorn(float age) { return 1.0 - smoothstep(0.35, 1.15, age); } // 1: all of it is still flying about
+
+// The white ring of ILLENIUM's show (24:30 to 25:46 of the recording), there of feathers, here of grains: the user wants them simple.
+// light.frag and sim.comp know the same numbers. Measured: it goes off around everything, draws away above us ever more
+// slowly, and is still there when the next one comes.
+const float RINGY = 1.30;
+float ringSize(float age) { return 0.36 + 1.16 * exp(-0.93 * age); }
+float ringEdge(float a, float age) { return 0.016 * sin(a * 3.0 + 2.0) + 0.012 * sin(a * 8.0 - age * 2.0); }
+
+// Where very many grains lie side by side rand3 shows rows: it only sees a seed that has few digits. This one counts the grains.
+vec3 loose(uint i, uint k)
+{
+    vec3 o;
+    for (uint n = 0u; n < 3u; ++n) {
+        uint d = i * 3u + n + k * 0x9E3779B9u;
+        d ^= d >> 16u; d *= 0x85EBCA6Bu; d ^= d >> 13u; d *= 0xC2B2AE35u; d ^= d >> 16u;
+        o[n] = float(d >> 8u) / 16777216.0;
+    }
+    return o;
+}
+
+// Everything white in this place is grains: the ring, the one before it, the surf, and those in the air.
+// ax: half the length of one, in the units of the place; broad: 1 a round one, less: drawn long the way it flies.
+vec3 feathersAt(uint i, float seed, float time, out vec3 ax, out float broad)
+{
+    float role = hash(seed * 19.1), TAU = 6.28318, age = u.n.x, loud = u.n.y, surf = max(u.n.w, 0.0);
+    vec3 r = loose(i, 1u), q = loose(i, 2u), e = loose(i, 3u), p;
+    float size = 0.0021 + 0.0034 * e.z * e.z * e.z, pulled = 0.0;
+    vec2 along = vec2(0.0, 1.0);
+    if (role < 0.42) { // the ring; every fifth grain is in the one before it
+        bool old = q.z < 0.22;
+        float at = old ? u.n.z : age, a = r.x * TAU, sideways = abs(cos(a)), go = exp(-4.0 * at);
+        float R = ringSize(at) + ringEdge(a, at);
+        // dense where it is, at once empty inside it, and thinning out far outside; wider at the sides, which are nearer to us
+        float wide = 0.085 * (1.0 + 1.1 * sideways), g = -log(max(r.y, 1e-4)), off;
+        off = wide * ((e.y + q.y - 1.0) * 0.95 + (r.z < 0.78 ? 0.55 : 2.4) * g * (1.0 + 2.5 * go)); // one even spread, or a seam shows
+        off += 0.030 * sin(a * 11.0 + q.y * 5.0 + time * 1.7) * (0.3 + g * 0.5); // it seethes
+        p.z = -1.7 + 1.9 * pow(sideways, 1.5) * smoothstep(0.3, 1.3, R) + (q.x - 0.5) * 0.5;
+        along = vec2(cos(a) * u.o.y, sin(a));
+        vec2 d = along * (R + off) + vec2(-along.y, along.x) * 0.10 * (q.y - 0.5) * at;
+        float c = cos(old ? 0.0 : u.o.x), s = sin(old ? 0.0 : u.o.x);
+        p.xy = vec2(d.x * c - d.y * s, d.x * s + d.y * c + RINGY) * (4.6 - p.z) / 4.6;
+        along = vec2(along.x * c - along.y * s, along.x * s + along.y * c);
+        pulled = 5.0 * go + 0.6 * exp(-0.93 * at);
+    } else if (role < 0.50) { // a few near ones, out of focus: they swoop past us in three to six seconds
+        float life = r.x + time * (0.16 + 0.15 * r.y), turn = floor(life), f = fract(life);
+        vec3 h = fract(q + vec3(0.618, 0.755, 0.570) * mod(turn, 997.0));
+        p.z = -1.2 + 2.6 * h.x + 1.0 * f;
+        float swing = f * 5.0 + e.x * TAU;
+        p.xy = vec2((h.y < 0.5 ? -1.0 : 1.0) * (0.35 + 1.5 * h.z) + (e.y - 0.5) * 1.5 * (f - 0.5) + 0.22 * sin(swing), 1.35 - 2.8 * f + 0.20 * cos(swing)) * (4.6 - p.z) / 4.6;
+        size = 0.0045 + 0.006 * e.z * e.z;
+    } else if (role < 0.70) { // the surf: shot up from the ground, it thins out upwards, higher at both sides
+        float x = (fract(q.x + u.o.z * 0.7548) * 2.0 - 1.0) * 2.45, g = -log(max(fract(r.y + u.o.z * 0.6180), 1e-4)), since = (1.0 - surf) / 0.9;
+        p.z = -1.6 + 2.4 * smoothstep(0.2, 1.9, abs(x)) * r.z;
+        float ground = -0.655 - 0.085 * x * x, top = min(0.22 + 0.22 * x * x, 1.0), shoot = 0.72 + 0.28 * (1.0 - exp(-14.0 * since)) + 0.5 * since;
+        float up = (top * fract(e.y + u.o.z * 0.37) + (0.10 + 0.05 * x * x) * g) * shoot; // it fills everything from the ground up, and sprays over the edge
+        p.xy = vec2(x + 0.05 * (e.x - 0.5) * g, ground + up) * (4.6 - p.z) / 4.6;
+        pulled = 1.2 + 2.0 * exp(-12.0 * since);
+    } else { // in the air: all around us, so those at the sides are near and large; few in the middle
+        float side = r.x < 0.5 ? -1.0 : 1.0, far = abs(r.x * 2.0 - 1.0), rate = 0.030 + 0.05 * q.x;
+        far = pow(far, 0.62);
+        p.z = -3.4 + 5.6 * far * far * (0.35 + 0.65 * r.z);
+        float fall = fract(r.y - time * rate), low = fract(q.y * 13.7) < 0.35 ? 1.0 : 0.0; // a good part of them low, over the ground
+        p.xy = vec2(side * far * 2.45 + 0.06 * sin(time * 0.9 + q.x * 40.0), mix(-1.1 + 2.3 * fall, -0.62 + 0.25 * fall * fall + 0.12 * far - 0.35 * far * far * r.z, low));
+        along = normalize(p.xy - vec2(0.0, -0.1));
+        float push = loud * (1.0 - exp(-6.0 * age)) * exp(-1.1 * age);
+        p.xy += along * push * (0.10 + 0.45 * q.y);
+        p.xy *= (4.6 - p.z) / 4.6;
+        pulled = loud * 5.0 * exp(-5.0 * age) * (0.3 + q.y);
+        if (q.z > 0.97) size *= 1.8; // a few larger ones
+    }
+    if (u.k.w > 0.5) { // white on white cannot be read: they part around the artist's mark
+        float near = (4.6 - p.z) / 4.6, w = min(0.72, 0.28 / max(u.l.x, 0.05));
+        vec2 half_ = vec2(w + 0.09, w * u.l.x + 0.09), d = (p.xy / near - vec2(0.0, -0.34)) / half_;
+        float l = length(d);
+        if (l < 1.45) {
+            vec2 go = vec2(0.0, -0.34) + d / max(l, 1e-3) * (0.90 + 0.379 * l) * half_;
+            p.xy = vec2(go.x, max(go.y, min(p.y / near, -0.34))) * near; // never down into the ground
+            vec2 still = (p.xy / near - vec2(0.0, -0.34)) / (half_ - 0.03);
+            size *= smoothstep(0.85, 1.05, max(length(still * vec2(1.0, 0.8)), abs(still.x))); // and what would still be in front of it is not there
+        }
+    }
+    ax = vec3(normalize(along + 1e-4), 0.0) * size * (1.0 + pulled);
+    broad = 1.0 / (1.0 + pulled);
+    return p;
+}
+
+
+// ILLENIUM's rope of light (32:31 of the recording). sim.comp and light.frag know the same numbers.
+// How far its middle is off to the side at this height: it stands still at its foot.
+float ropeMid(float y, float t) { return (0.150 * sin(y * 2.3 + t * 1.5) + 0.060 * sin(y * 5.1 - t * 2.3) + 0.014 * sin(y * 12.0 + t * 4.0)) * smoothstep(-1.0, -0.1, y); }
+// Since a drum tore at it: 0.25 s farther and farther, and thin again at once.
+float ropePull(float since) { return (0.22 + 0.78 * min(since / 0.20, 1.0)) * (1.0 - smoothstep(0.25, 0.31, since)); }
+float ropeCurl(float s, float c) { return smoothstep(0.0, 1.0, clamp(c * 1.8 - 0.8 * (1.0 - s), 0.0, 1.0)); } // from the top down
+
+// How bright a grain is, what colour (0-2 the cover's, 3 nearly white, 4 white) and how broad, in one number (paint.comp takes it apart).
+float told(float light, float tint, float broad) { return floor(tint) * 256.0 + floor(255.0 * sqrt(clamp(light / 6.0, 0.0, 1.0)) + 0.5) + clamp(broad, 0.01, 1.0) * 0.98; }
+
+float bumps(vec2 p);
+vec3 ropeAt(uint i, float seed, float time, out vec3 ax, out float w)
+{
+    const float TAU = 6.28318;
+    float role = hash(seed * 19.1), since = u.n.x, hard = u.n.y, count = u.n.z, pull = ropePull(since) * hard;
+    vec3 r = loose(i, 1u), q = loose(i, 2u), e = loose(i, 3u);
+    if (role > 0.93) { // sparks in the air around it
+        vec3 p = vec3((r.x - 0.5) * 5.0, (r.y - 0.45) * 2.8, -2.0 + 3.0 * r.z) + flow(vec3(r.xy * 3.0, time * 0.1), time * 0.2) * 0.06;
+        p.x += sign(p.x) * pull * 0.12 * q.x;
+        ax = vec3(1.0, 0.0, 0.0) * (0.0012 + 0.0016 * q.y) * (1.0 + 6.0 * pull);
+        w = told(step(q.z, 0.10) * (0.15 + 1.3 * e.x * e.x * e.x) * (0.5 + pull), 3.0, 1.0 / (1.0 + 6.0 * pull));
+        return p;
+    }
+    float s = r.y, y = mix(-1.16, 1.42, s), side = e.y < 0.5 ? -1.0 : 1.0;
+    float curl = u.n.w > 0.0 ? ropeCurl(s, u.n.w) : 0.0;
+    // Torn at: up to seven places along it, each drawn out to both sides by its own measure.
+    float reach = 0.0, solid_ = 0.0;
+    for (int j = 0; j < 7; ++j) {
+        vec3 a = hash3(count * 0.317 + float(j) * 7.31), b = hash3(count * 0.213 + float(j) * 3.77 + 50.0);
+        float tall = 0.05 + 0.26 * b.x, near = max(1.0 - abs(y - mix(-0.95, 1.35, a.x)) / tall, 0.0);
+        float far = (0.14 + 1.25 * pow(side < 0.0 ? a.y : a.z, 2.6)) * (j == 0 ? 1.8 : 1.0);
+        reach = max(reach, pow(near, 1.5) * far);
+        solid_ = max(solid_, pow(near, 1.2) * (0.02 + 0.08 * b.y));
+    }
+    // At rest: a thin band that is twisted; here and there it swells.
+    float swell = pow(0.5 + 0.5 * sin(y * 4.4 - time * 1.5 + 2.2 * sin(y * 2.1 + time * 0.7)), 2.3);
+    swell *= 0.65 + 0.7 * bumps(vec2(y * 9.0 - time * 1.1, 3.0 + side * 0.5)); // ragged, and not the same on both sides
+    float thick = (0.010 + 0.195 * swell + 0.022 * bumps(vec2(y * 13.0 + time, 8.0 + side))) * (0.75 + 0.5 * u.h.x) * (1.0 - 0.35 * pull) + solid_ * pull, turn = y * 4.0 + time * 1.8;
+    float off, deep, light = 1.0, row = 0.0, long_ = 0.0;
+    if (curl > 0.0) { // curled: lumps on a ring, thin threads between them
+        float lump = pow(0.5 + 0.5 * cos(s * TAU * 8.0), 1.3) * (0.16 + 1.75 * pow(hash(floor(s * 8.0 + 0.5) * 1.7 + floor(count / 16.0) * 0.31), 1.7));
+        float breathe = 1.0 + 0.35 * sin(time * 1.7 + floor(s * 8.0 + 0.5) * 2.1);
+        thick = mix(thick, 0.006 + 0.27 * lump * breathe + 0.12 * lump * pull, curl);
+        reach *= mix(1.0, lump * 1.1, curl);
+    }
+    if (role < 0.62) { // the band itself: dense at its edges
+        bool solid2 = curl > 0.0 && hash(floor(s * 8.0 + 0.5) * 2.9 + 0.4) > 0.5; // some of the lumps are full, others only a veil
+        float a = q.x * TAU, in_ = mix(1.0, sqrt(q.y), solid2 ? 1.0 : mix(0.85, 0.45, curl));
+        // At rest it is a net that somebody has crumpled: fibres that wind round it, wavy, now together, now apart, with holes.
+        row = floor(q.x * 26.0);
+        float own = hash(row * 1.313 + 0.7), way = hash(row * 2.71 + 4.0) < 0.5 ? -1.0 : 1.0, turns = way * (4.0 + 9.0 * own);
+        float b = own * TAU + y * turns + time * (0.8 + way * 1.1) + 0.9 * sin(y * 9.0 + own * 40.0 + time * 1.3) + 0.45 * sin(y * 23.0 - own * 70.0 - time * 2.1);
+        float net = 1.0 - max(curl, 0.75 * pull);
+        if (q.z < 0.80 && net > 0.2) a = b + (e.z - 0.5) * (0.05 + 0.30 * pow(bumps(vec2(y * 6.0 + own * 50.0, row * 1.7)), 3.0));
+        light = 0.16 + 0.62 * step(0.45, hash(floor(s * 420.0) * 0.913 + floor(time * 9.0) * 0.31)) * (0.4 + 0.6 * abs(cos(a)));
+        light = mix(light, (q.z < 0.80 ? 0.06 + 1.25 * pow(bumps(vec2(y * 11.0 + own * 30.0, row * 3.3 + time * 0.8)), 2.0) : 0.08 + 0.10 * e.x) * mix(0.55, 1.0, smoothstep(0.03, 0.12, thick)), net);
+        light *= (1.0 - 0.25 * pull) * (solid2 ? 1.0 + 1.6 * curl : mix(0.85, 1.0, max(curl, pull)));
+        off = cos(a) * thick * mix(in_, 1.0, 0.6 * net);
+        deep = sin(a) * thick * in_ * 0.6;
+        off = mix(off, off * (0.25 + 0.75 * abs(cos(turn))) + 0.2 * thick * sin(turn), 0.5 * (1.0 - curl));
+        off += 0.35 * thick * net * (bumps(vec2(y * 17.0 + time * 0.9, row * 0.7)) - 0.5);
+        // torn at its surface: short threads all along it
+        float fringe = pow(e.z, 7.0) * (0.055 + 0.20 * pull) * (0.2 + swell) * (0.2 + 1.6 * hash(floor(s * 420.0) * 0.377 + floor(time * 5.0) * 0.7));
+        off += side * fringe;
+        long_ = 0.8 + 2.4 * pull + fringe * 30.0;
+    } else { // what is drawn out: many fine rows, each as far as it goes
+        row = floor(s * 520.0);
+        float own = hash(row * 0.717 + count * 0.31);
+        s = (row + 0.5 + 0.25 * (q.y - 0.5)) / 520.0;
+        y = mix(-1.16, 1.42, s);
+        float goes = reach * (0.25 + 0.95 * own * own) * pull, t = pow(q.x, 1.15);
+        off = side * (thick * 0.6 + goes * t);
+        deep = (q.z - 0.5) * 0.05;
+        long_ = 2.0 + 14.0 * goes;
+        light = (goes > 0.015 ? 1.0 : 0.0) * mix(2.6, 0.55, sqrt(t)) * (0.35 + 1.3 * hash(row * 3.7 + count)) * step(0.06 + 0.26 * t, hash(row * 1.31 + floor(t * (8.0 + 9.0 * own)) * 0.77 + count)); // broken, the more the farther out
+    }
+    float mid = ropeMid(y, time);
+    vec3 p = vec3(mid + off, y - 0.20 * off * off * sign(0.2 + y) - 0.05 * abs(off) + (role < 0.62 ? 0.0 : 0.035 * (bumps(vec2(off * 2.6 + count, row * 0.21)) - 0.5) * abs(off)), deep); // the long ones bend down
+    vec3 along = vec3(1.0, -0.32 * off * sign(0.2 + y), 0.0);
+    if (curl > 0.0) {
+        float a = mix(-0.92, 3.1416 + 0.92, s) + 0.10 * sin(time * 0.4), R = 0.94 + 0.04 * sin(a * 3.0 + time) + off * 1.1;
+        vec3 veil = flow(vec3(cos(a), sin(a), s * 4.0) * 2.2 + vec3(off, deep, 0.0) * 9.0, time * 0.5) * (0.02 + 0.055 * min(thick * 8.0, 1.0));
+        vec3 ring = vec3(cos(a) * R * 1.32, 0.04 + sin(a) * R, deep * 1.6 - 0.15) + veil * (role < 0.62 ? 1.0 : 0.4);
+        // on the way it swings through the air
+        p = mix(p, ring, curl) + vec3(0.35 * sin(s * 5.0), 0.0, 0.5) * curl * (1.0 - curl);
+        along = normalize(mix(along, vec3(cos(a), sin(a), 0.0), curl));
+    }
+    ax = normalize(along) * (0.0016 + 0.0016 * e.z) * (1.0 + long_);
+    w = told(light * (0.35 + 1.1 * e.x * e.x), e.z < 0.22 ? 3.0 : 4.0, 1.0 / (1.0 + long_));
+    return p;
+}
+
+// The rods between the balls of light, their glass, and what floats between them. It is all white; only the balls have a colour.
+vec3 nodesAt(uint i, float seed, float time, out vec3 ax, out float w)
+{
+    const float TAU = 6.28318;
+    float role = hash(seed * 19.1), many = u.n.x, air = u.n.y, near = u.n.z, turn = u.n.w;
+    vec3 r = loose(i, 1u), q = loose(i, 2u), e = loose(i, 3u);
+    ax = vec3(0.0015, 0.0, 0.0);
+    w = told(0.0, 3.0, 1.0);
+    if (role < 0.22 && near > 1.5) return vec3(0.0, 9.0, 0.0);
+    if (role < 0.72) { // splinters of glass, all through the air, no two alike: strokes, small hooks, a few still joined; most of them dull, some flash
+        float one = floor(r.x * 260.0), kind = hash(one * 3.7 + 1.0), set_ = floor(turn) * 0.173 * (1.0 - min(near, 1.0));
+        vec3 a = hash3(one * 0.317 + 3.0 + set_), b = hash3(one * 0.713 + 9.0);
+        float ang = b.x * 6.28318 + 0.15 * time * (b.y - 0.5), size = 0.012 + 0.040 * hash(one * 4.7) + 0.16 * pow(hash(one * 1.9), 7.0), t = q.x;
+        vec3 p = vec3((a.x - 0.5) * 7.5, -1.1 + 3.0 * a.y, -4.0 + 4.6 * a.z) + 0.02 * sin(time * 0.6 + one);
+        // they lie in swarms, not evenly
+        p.xy += 0.55 * (hash3(floor(one / 13.0) * 1.31 + set_).xy - 0.5) - 0.5 * (a.xy - 0.5) * hash(floor(one / 13.0));
+        vec2 d = vec2(cos(ang), sin(ang)), n = vec2(-d.y, d.x), way = d, at;
+        if (kind < 0.70) { at = d * (t - 0.5) + n * 0.05 * sin(t * 5.0 + b.z * 6.0) + n * (q.y < 0.65 ? 0.0 : 0.09); way = d + n * 0.25 * cos(t * 5.0 + b.z * 6.0); }
+        else if (kind < 0.80) { float c = t * (2.0 + 3.0 * b.z); at = 0.38 * (d * cos(c) + n * sin(c)); way = n * cos(c) - d * sin(c); }
+        else { float stick = floor(q.y * 3.0), c = stick * 2.094 + b.z; at = t * (d * cos(c) + n * sin(c)) * (0.5 + 0.5 * hash(one + stick)) + n * 0.02 * (q.z < 0.5 ? 1.0 : -1.0); way = d * cos(c) + n * sin(c); }
+        p.xy += at * size * 2.0;
+        float gleam = smoothstep(0.35, 0.75, hash(one * 5.9 + floor(t * 3.0))) * (0.25 + 1.9 * pow(hash(one * 2.3 + floor(turn) * 0.61), 4.0));
+        float close = 0.0; // brighter near a lamp that is on
+        for (int k = 0; k < int(min(many, 12.0)); ++k) { vec3 l = u.node[k].xyz - p; close += max(u.lamp[k].x, max(u.lamp[k].y, u.lamp[k].z)) * exp(-dot(l, l) * 1.6); }
+        ax = vec3(normalize(way), 0.0) * 0.0045;
+        w = told((0.05 + 0.55 * air + 1.1 * close) * gleam * (0.4 + 0.9 * e.x), e.y < 0.35 ? 0.0 : 3.0, 0.22);
+        return p;
+    }
+    if (role < 0.80) { // fine dust, seen only where there is light
+        vec3 p = vec3((r.x - 0.5) * 7.5, -1.1 + 3.0 * r.y, -4.0 + 4.8 * r.z) + 0.05 * sin(vec3(0.3, 0.23, 0.2) * time + 20.0 * q);
+        float close = 0.0;
+        for (int k = 0; k < int(min(many, 12.0)); ++k) { vec3 l = u.node[k].xyz - p; close += max(u.lamp[k].x, max(u.lamp[k].y, u.lamp[k].z)) * exp(-dot(l, l) * 2.0); }
+        w = told((0.015 + 0.10 * air + 0.6 * close) * pow(e.x, 6.0) * 2.0, 0.0, 1.0);
+        return p;
+    }
+    // grains of light that swim in the lamps
+    int k = min(int((near > 0.5 ? pow(r.x, 2.2) : r.x) * many), int(many) - 1);
+    vec4 b = u.node[k];
+    float lit = max(u.lamp[k].x, max(u.lamp[k].y, u.lamp[k].z));
+    vec3 n = normalize(q - 0.5 + 1e-4) * pow(e.y, 0.6) * 0.80;
+    float turned = time * (0.4 + e.z);
+    n.xz = mat2(cos(turned), sin(turned), -sin(turned), cos(turned)) * n.xz;
+    w = told(0.55 * lit * e.x * e.x * e.x, 0.0, 1.0);
+    return b.xyz + n * b.w;
+}
+
+float bumps(vec2 p) // smooth chance, 0 to 1
+{
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    uvec2 c = uvec2(ivec2(i) + 4096);
+    float v[4];
+    for (uint k = 0u; k < 4u; ++k) { uint d = (c.x + (k & 1u)) * 0x9E3779B9u ^ (c.y + (k >> 1u)) * 0x85EBCA6Bu; d ^= d >> 15u; d *= 0x2C1B3C6Du; d ^= d >> 12u; d *= 0x297A2D39u; d ^= d >> 15u; v[k] = float(d >> 8u) / 16777216.0; }
+    return mix(mix(v[0], v[1], f.x), mix(v[2], v[3], f.x), f.y);
+}
+// Which way, and how steeply, a hilly land rises here: five waves that run in different directions (a net of squares would show).
+vec2 rise(vec2 p, float own, float t)
+{
+    vec2 g = vec2(0.0);
+    for (int k = 0; k < 5; ++k) {
+        float a = own * 2.3 + float(k) * 2.39996, f = 0.62 + 0.21 * float(k);
+        vec2 d = vec2(cos(a), sin(a));
+        g += d * cos(dot(d, p) * f * 6.28318 + own * 7.1 + float(k) * 1.7 + t * (k % 2 == 0 ? 1.0 : -0.8)) * f;
+    }
+    return g;
+}
+// Dust on a cloth that is crumpled: where it folds over itself it is crowded into a thread, beside it it lies loose.
+vec2 fold_(vec2 p, float layer, float t)
+{
+    p += 0.125 * rise(p * 0.50, layer * 1.31 + 1.0, t * 0.30);
+    p += 0.060 * rise(p * 1.15, layer * 2.17 + 4.0, t * 0.55);
+    p += 0.0165 * rise(p * 3.3, layer * 3.71 + 9.0, t * 1.1);
+    p += 0.0050 * rise(p * 8.7, layer * 1.93 + 14.0, t * 2.2);
+    return p;
+}
+
+// The thick stream: from the window's edge up to the subject and over it.
+vec2 stream_(float s, float side, float t)
+{
+    vec2 p = vec2(mix(2.5, 0.42, pow(s, 0.8)), -0.46 + 0.10 * sin(s * 5.0 + t * 0.6) + 1.5 * pow(s, 3.2));
+    p += vec2(0.22 * (bumps(vec2(s * 7.0 - t * 0.5, 3.0)) - 0.5) + 0.10 * (bumps(vec2(s * 19.0 - t * 0.7, 5.0)) - 0.5), 0.34 * (bumps(vec2(s * 5.0 - t * 0.4, 9.0)) - 0.5) + 0.09 * (bumps(vec2(s * 17.0 - t * 0.9, 1.0)) - 0.5));
+    return p * vec2(side, 1.0);
+}
+
+vec3 currentAt(uint i, float seed, float time, out vec3 ax, out float w)
+{
+    float role = hash(seed * 19.1), t = u.l.y * 0.55;
+    vec3 r = loose(i, 1u), q = loose(i, 2u), e = loose(i, 3u);
+    if (role > 0.94) { // the ground far away: a thin glowing line, bent like the rim of something round
+        float x = (r.x * 2.0 - 1.0) * 3.4;
+        vec3 p = vec3(x, -0.66 - 0.018 * x * x + 0.02 * (bumps(vec2(x * 3.0, t * 0.2)) - 0.5) - 0.10 * pow(q.x, 9.0), -1.0);
+        ax = vec3(0.006, 0.0, 0.0);
+        w = told(pow(bumps(vec2(x * 2.5 + 3.0, t * 0.15)), 3.0) * 3.0 * (0.3 + e.x), e.y < 0.5 ? 1.0 : 0.0, 0.25);
+        return p;
+    }
+    if (role > 0.86) { // the thick stream
+        vec2 a = stream_(r.x, u.n.w, t), b = stream_(r.x + 0.004, u.n.w, t), d = normalize(b - a + 1e-5);
+        float one = floor(q.x * 7.0), g = (e.x + e.y - 1.0) * 0.006 + (bumps(vec2(r.x * (7.0 + one) - t * 0.6, one * 5.3)) - 0.5) * (0.05 + 0.30 * r.x) * (one < 1.0 ? 0.0 : 1.0); // seven strands that part and come together
+        g += (e.z - 0.5) * 0.30 * pow(q.y, 8.0);
+        vec3 p = vec3(a + vec2(-d.y, d.x) * g, 0.1 + 0.2 * (q.z - 0.5));
+        ax = vec3(d, 0.0) * 0.0045;
+        w = told((0.10 + 0.9 * q.z * q.z) * (0.25 + 1.5 * pow(bumps(vec2(r.x * 9.0 - t * 1.4, one * 3.1 + 40.0)), 2.0)) * smoothstep(0.0, 0.35, 1.0 - r.x), 1.0, 0.4);
+        return p;
+    }
+    if (role > 0.78) { // embers that drift up
+        float life = fract(r.x + time * (0.03 + 0.06 * r.y));
+        vec3 p = vec3((q.x - 0.5) * 5.6, -0.8 + 2.4 * life, -2.2 + 3.0 * q.y) + flow(vec3(q.xy * 4.0, life * 2.0), time * 0.3) * 0.08;
+        ax = vec3(0.0, 1.0, 0.0) * (0.0014 + 0.0026 * e.x * e.x * e.x);
+        w = told(step(q.z, 0.12) * sin(life * 3.14159) * (0.3 + 1.8 * e.y * e.y * e.y), e.z < 0.3 ? 1.0 : 0.0, 1.0);
+        return p;
+    }
+    // Two heaps of it, left and right, and a little everywhere.
+    float layer = floor(r.z * 4.0), side = mod(layer, 2.0) < 0.5 ? -1.0 : 1.0;
+    vec2 p;
+    if (q.y < 0.78) {
+        float far = sqrt(-2.0 * log(max(1.0 - r.x * 0.985, 1e-3))), turn = r.y * 6.28318;
+        p = vec2(side * (1.30 + 0.12 * sin(t * 0.21 + layer)), 0.42 + 0.10 * sin(t * 0.17 + layer * 2.0)) + far * vec2(cos(turn) * 0.50, sin(turn) * 0.40);
+    } else p = vec2((r.x * 2.0 - 1.0) * 2.5, -0.62 + 2.2 * r.y);
+    const float h = 0.004;
+    vec2 at = fold_(p, layer, t), jx = (fold_(p + vec2(h, 0.0), layer, t) - at) / h, jy = (fold_(p + vec2(0.0, h), layer, t) - at) / h;
+    float crowd = 1.0 / (abs(jx.x * jy.y - jx.y * jy.x) + 0.03), on = smoothstep(2.0, 14.0, crowd); // is it in a fold
+    // Which way the fold runs: where the cloth is still the widest.
+    float xx = jx.x * jx.x + jy.x * jy.x, yy = jx.y * jx.y + jy.y * jy.y, xy = jx.x * jx.y + jy.x * jy.y, bend = 0.5 * atan(2.0 * xy, xx - yy);
+    vec2 d = vec2(cos(bend), sin(bend));
+    p = at;
+    // It leaves the middle to whoever stands there.
+    vec2 m = (p - vec2(0.0, -0.25)) / vec2(0.62, 0.85);
+    float in_ = length(m), gone = smoothstep(0.55, 1.35, in_ + 0.5 * (bumps(p * 2.3 + layer * 4.0) - 0.5)); // only fainter: pushed aside it would show a rim
+    // White: the left, then the right, every time another patch of it.
+    float white = 0.0;
+    for (int k = 0; k < 2; ++k) {
+        vec3 a = hash3(floor(u.n.z) * 0.373 + float(k) * 3.1);
+        vec2 c = vec2((k == 0 ? -1.0 : 1.0) * (1.05 + 0.55 * a.x), 0.05 + 0.75 * a.y);
+        white += (k == 0 ? u.n.x : u.n.y) * (1.0 - smoothstep(0.45, 1.00, length((p - c) * vec2(0.85, 1.0)) + 0.5 * (bumps(p * 3.0 + a.z * 50.0) - 0.5)));
+    }
+    float lump = bumps(p * 1.9 + layer * 5.0 + vec2(0.0, t * 0.2)), hot = lump * lump * lump;
+    float own = e.x * e.x, spark = pow(e.y, 14.0);
+    // The dust is dim, with single bright grains; the folds glow, some of them white-hot.
+    float light = gone * ((0.14 + 0.70 * own + 5.0 * spark) * (0.45 + 3.0 * hot + 1.4 * white) + on * (0.22 + 5.5 * hot + 1.3 * white) * (0.3 + own));
+    p += (vec2(e.x, q.x) - 0.5) * (0.006 + 0.05 * pow(q.z, 5.0)); // a little frayed
+    ax = vec3(d, 0.0) * mix(0.0015 + 0.0014 * spark, 0.0040, on);
+    w = told(light, white > 0.18 + 0.3 * e.z ? 4.0 : on * hot > 0.30 + 0.5 * e.z ? 3.0 : lump > 0.50 && e.z < 0.75 ? 1.0 : 0.0, mix(1.0, 0.38, on));
+    return vec3(p, 0) * ((4.6 - (-1.5 + 0.40 * layer)) / 4.6) + vec3(0.0, 0.0, -1.5 + 0.40 * layer);
+}
+
+// ILLENIUM's ball of flakes (60:16 of the recording). sim.comp and light.frag know the same numbers.
+const vec3 BALL = vec3(0.0, 0.24, -1.35), CORE = vec3(0.04, -0.565, 0.824); // its middle; from there the way to its core
+const float ROUND = 1.04; // half the height of the picture across, a little above its middle, with room all round for what flies off it
+// How much light falls on this place of it (from its middle, 1 is its surface).
+float ballLight(vec3 n) { vec3 d = n - u.node[0].xyz; return u.lamp[0].x * exp(-dot(d, d) / (u.node[0].w * u.node[0].w)); }
+// Where its surface is closed, a white cloud (1), and where one looks between the flakes into the dark (0).
+float ballFull(vec3 n, float t)
+{
+    float s = 0.47 + 0.30 * sin(n.x * 3.9 + 1.6 * sin(n.y * 2.7 + t) + 0.6) + 0.22 * sin(n.y * 5.1 - 1.4 * sin(n.x * 3.3 - t) + n.z * 2.0) + 0.10 * sin(n.x * 11.0 + 3.0 * sin(n.y * 7.0)) * sin(n.y * 13.0 + 1.0);
+    vec3 d = n - vec3(0.18, 0.30, 0.93);
+    return smoothstep(0.27, 0.46, s - 0.62 * exp(-dot(d, d) * 9.0));
+}
+// The lines from pole to pole: where the poles are.
+const vec2 POLES = vec2(1.42, -0.92); // half the way between them; how high
+// How much light a wave has brought here. x: its age, 1 when it has crossed the picture; y: how strong; w: from which side.
+// How much of one wave's light is at a place. x of it: how far it has come (gone at 1.3), y how strong, w from which side (twice as large: the strong
+// kind). From pole to pole (net 0) it is a disc that grows out of one pole, floods the middle and shrinks into the other; as a flood (1)
+// it comes from the side with a torn edge; in the tunnel (2) it starts as a spot in the middle and runs outwards. line: which line this is.
+float washAt(vec4 one, float net, vec2 m, float line, float own)
+{
+    float p = one.x, side = sign(one.w), front, tail;
+    if (p > 1.3) return 0.0;
+    if (net > 1.5) {
+        front = 1.0 - smoothstep(-0.15, 0.25, line - (-2.1 + 3.6 * p));
+        tail = smoothstep(-0.40, 0.45, line - (-4.9 + 7.2 * max(p - 0.2, 0.0)));
+    } else {
+        float x = net < 0.5 ? line * side : 1.5 * (m.x * side * 1.05 - 0.30 * m.y + 1.1 * (bumps(m * 1.4 + own * 2.3 + 20.0) - 0.5) + 0.25 * (bumps(m * 4.3 + own * 1.7 + 50.0) - 0.5));
+        front = smoothstep(-0.12, 0.28, x - (2.4 - 6.0 * p));
+        tail = 1.0 - smoothstep(-1.1, 0.5, x - (net < 0.5 ? 3.6 - 6.0 * max(p - 0.1, 0.0) : 5.2 - 6.6 * max(p - 0.1, 0.0)));
+    }
+    return one.y * front * tail * (1.0 - smoothstep(0.95, 1.3, p));
+}
+// The tunnel: how far out a place is, in rings that get petals when the light runs through them.
+const vec2 HUB = vec2(0.0, -0.22);
+float petals(float a, float l, float much, float own)
+{
+    float set_ = floor(own / 8.0), n = 3.0 + floor(5.99 * hash(set_ * 0.71 + 0.3)), swirl = hash(set_ * 1.9 + 0.1) < 0.5 ? 0.0 : 2.4;
+    return 0.05 * sin(a * 2.0 + set_) + much * (0.17 * sin(a * n + swirl * l + own) + 0.040 * sin(a * n * 3.0 - swirl * 2.0 * l + own * 2.0) + 0.50 * (bumps(vec2(sin(a), cos(a)) * 1.9 + own * 1.7 + 30.0) - 0.5) + 0.22 * (bumps(vec2(sin(a), cos(a)) * 5.5 + l * 0.8 + own + 60.0) - 0.5));
+}
+// The windows of the broken rings: the angle, half as wide, from how far to how far out.
+vec4 windowAt(int k, float set_)
+{
+    const vec4 all[9] = vec4[9](vec4(3.27, 1.30, 0.26, 0.74), vec4(1.07, 0.55, 0.26, 0.92), vec4(2.28, 0.16, 0.36, 0.84), vec4(-0.62, 0.30, 0.42, 0.92), vec4(0.92, 0.58, 1.04, 2.40),
+                                vec4(3.28, 0.15, 1.08, 1.50), vec4(-0.42, 0.11, 1.35, 1.70), vec4(2.34, 0.06, 1.15, 1.40), vec4(4.71, 0.07, 0.26, 0.84));
+    vec4 a = all[k];
+    if (set_ > 0.5) { a.x = (mod(set_, 2.0) > 0.5 ? 3.14159 - a.x : a.x) + 0.8 * (hash(set_ * 0.713) - 0.5) + 0.35 * (hash(set_ * 1.9 + float(k)) - 0.5); a.y *= 0.8 + 0.5 * hash(set_ * 2.3 + float(k)); }
+    return a;
+}
+
+vec3 tangent(vec3 n, vec3 from) { vec3 t = from - n * dot(n, from); return t / max(length(t), 1e-3); }
+
+vec3 shellAt(uint i, float seed, float time, out vec3 ax, out float w)
+{
+    const float TAU = 6.28318;
+    float role = hash(seed * 19.1), go = u.n.x, core = u.n.y, air = u.n.z, tint = u.n.w;
+    vec3 r = loose(i, 1u), q = loose(i, 2u), e = loose(i, 3u);
+    // Every flake is made of some grains: pointed at both ends, turned a little around its long side.
+    bool far = role > 0.60;
+    float one = floor(r.x * (far ? 5200.0 : 9000.0)) + (far ? 20000.0 : 0.0);
+    vec3 a = rand3(one + 0.5, 3u), b = rand3(one + 0.5, 5u);
+    vec3 s1 = normalize(cross(CORE, vec3(1.0, 0.0, 0.0))), s2 = cross(CORE, s1), n, p, way, side;
+    bool dark = false;
+    float size, light, broad, t = q.x * 2.0 - 1.0, u_ = (q.y * 2.0 - 1.0) * (1.0 - t * t);
+    float turn = a.y * TAU, life = 1.0;
+    if (!far) { // on the ball, from the core over it to the back
+        float along = fract(a.x + go * 0.035 * (0.6 + 0.8 * b.x)), c = 1.0 - 2.0 * along, s = sqrt(max(1.0 - c * c, 0.0));
+        n = CORE * c + (s1 * cos(turn) + s2 * sin(turn)) * s;
+        way = normalize(0.55 * normalize(n * c - CORE + 1e-4) + 0.95 * normalize(cross(n, vec3(0.35, 0.80, 0.49)) + 1e-4)); // away from the core, and round the ball like a shoal
+        float rim = 1.0 - abs(n.z), off = 0.05 * (b.y - 0.3) + 0.45 * pow(b.y, 6.0) * rim + 0.30 * (bumps(n.xy * 2.6 + n.z * 1.7 + 9.0) - 0.5);
+        way = normalize(way + n * (0.25 + 1.2 * rim * rim)); // at the rim they stand up
+        p = BALL + n * ROUND * (1.0 + off);
+        size = (0.020 + 0.034 * b.z * b.z) * (1.0 + 0.9 * rim);
+        float closed = ballFull(n, go * 0.02);
+        // Most of them are only dark shapes before the light; a few catch it.
+        float k2 = a.z * a.z, glint = pow(a.z, 18.0);
+        dark = n.z > -0.05 && a.z < mix(0.80, 0.30, closed) && core * exp(-9.0 * max(1.0 - c, 0.0)) < 0.35;
+        light = ballLight(n) * (0.04 + 0.30 * k2 * k2 + 4.5 * glint) * (n.z < -0.1 ? 0.15 : 1.0) * mix(1.0 - 0.3 * rim, 0.35, closed);
+        light += (1.0 - closed) * (0.05 + 1.3 * glint) * (0.35 + 0.65 * u.lamp[0].x) * step(-0.1, n.z);
+        light += core * exp(-9.0 * max(1.0 - c, 0.0)) * (0.25 + 1.3 * a.z);
+        vec2 lee = n.xy - u.node[0].xy * 1.2;
+        light += rim * glint * (0.10 + 0.25 * air + 1.5 * air * exp(-1.5 * dot(lee, lee)));
+        life = smoothstep(0.0, 0.03, along) * (1.0 - smoothstep(0.9, 1.0, along));
+        broad = 0.20 + 0.12 * b.x;
+    } else { // around it: thin streaks that fly straight out from it over the whole picture, longer and faster the farther out (60:18, 60:37)
+        float along = fract(a.x + go * 0.11 * (0.6 + 0.8 * b.x)), d = 1.04 + 6.0 * pow(along, 1.7);
+        float up = turn; // a flat direction, and a little of depth
+        n = normalize(vec3(cos(up), sin(up) * 0.9, (b.y - 0.38) * 1.1));
+        vec3 from = normalize(n - 0.35 * CORE);
+        p = BALL + n * ROUND * d;
+        way = normalize(from + 0.10 * (b - 0.5) + 0.15 * flow(n * 1.6 + d * 0.5, go * 0.02)); // straight out, a little astray
+        size = (0.012 + 0.022 * b.z * b.z) * (1.2 + 3.2 * (d - 1.0)) * (1.0 + 0.5 * step(1.5, tint)); // the stroke a flake draws while it flies: long ones at the edge of the picture
+        vec3 lit = vec3(u.node[0].xyz) - n * 0.9;
+        light = air * (0.55 + 0.9 * exp(-dot(lit.xy, lit.xy) * 1.2)) * (0.14 + 0.70 * a.z * a.z * a.z + 4.0 * pow(a.z, 16.0)) * exp(-0.12 * (d - 1.0));
+        dark = a.z < 0.22;
+        life = smoothstep(0.0, 0.04, along) * (1.0 - smoothstep(0.85, 1.0, along)) * (1.0 - smoothstep(0.9, 1.8, p.z)) * smoothstep(0.15, 0.45, bumps(vec2(turn * 1.9, d * 0.5) + 3.0));
+        life *= step(e.z, exp(-0.24 * (d - 1.0))); // thick close to the ball, fewer far out
+        broad = (0.030 + 0.040 * b.x) / (0.6 + 0.9 * (d - 1.0)); // thin, and thinner the longer
+    }
+    side = normalize(cross(way, normalize(vec3(b.xy - 0.5, 0.9))));
+    p += way * size * t + side * size * broad * (dark ? 0.0 : u_);
+    p += 0.006 * flow(n * 2.0, time * 0.25);
+    ax = way * size * 0.34;
+    if (u.k.w > 0.5 && u.k.y > 0.02) { // none in front of the artist's mark: it could not be read
+        float wide = min(1.15, 0.52 / max(u.l.x, 0.05));
+        vec2 d = abs(p.xy * 4.8 / max(4.6 - p.z, 0.5) - vec2(0.0, 0.05)) / vec2(wide + 0.07, wide * u.l.x + 0.07);
+        if (pow(d.x, 5.0) + pow(d.y, 5.0) < pow(0.80 + 0.40 * b.z, 5.0)) life = 0.0;
+    }
+    if (dark) { ax = way * size * broad * (1.0 - t * t) * 0.95; w = told(life > 0.5 ? 0.05 + 0.10 * light : 0.0, 5.0, 0.42); return p; } // paint.comp lets it stand before the light
+    w = told(light * life * (0.5 + 0.8 * e.x), tint > 0.5 ? (e.y < 0.75 ? 1.0 : 3.0) : e.y < 0.60 ? 3.0 : 4.0, 0.42);
+    return p;
+}
+
+// Crooked: what has been drawn straight by the beat goes its own way again; all of them together bend sharply along a few
+// folds that run across the picture (fold: how close to one).
+vec2 crooked(vec2 p, float much, float own, float t, float net, out float fold)
+{
+    fold = 0.0;
+    vec2 bent = vec2(0.0);
+    for (int j = 0; j < 3; ++j) {
+        vec3 h = hash3(own * 0.131 + float(j) * 5.7 + 1.0);
+        float a = (h.x - 0.5) * 2.2 + net * 1.57;
+        vec2 n = vec2(sin(a), cos(a)), l = vec2(n.y, -n.x);
+        float s = dot(p, n) - (h.y * 1.9 - 0.85) + 0.26 * sin(dot(p, l) * 1.9 + h.z * 6.0 + t * 0.7), f = exp(-s * s * 2.6);
+        bent += l * (h.z > 0.5 ? 1.0 : -1.0) * (0.50 - 1.1 * sqrt(s * s + 0.0010)) * f;
+        fold += exp(-s * s * 420.0);
+    }
+    p += bent * 0.62 * much * (1.0 - 0.45 * net);
+    vec2 q = p * 1.15 + own * vec2(3.7, 1.9);
+    vec2 d = vec2(bumps(q + vec2(t * 0.5, 0.0)), bumps(q + vec2(17.0, -t * 0.4))) - 0.5;
+    d = d * 0.62 + 0.13 * (vec2(bumps(q * 3.1 + 5.0), bumps(q * 3.1 + 29.0)) - 0.5) + 0.025 * (vec2(bumps(q * 8.3 + 11.0), bumps(q * 8.3 + 47.0)) - 0.5);
+    p += d * vec2(1.15, 0.75) * much;
+    vec2 w_ = net > 0.5 ? vec2(0.0, 1.0) : vec2(1.0, 0.0); // small waves, the same for neighbours
+    float along_ = net > 0.5 ? p.x : p.y;
+    return p + w_ * much * (0.030 * sin(along_ * 12.0 + 4.0 * bumps(p * 0.9 + own) + own) + 0.012 * sin(along_ * 29.0 + 5.0 * bumps(p * 1.7 + 7.0)));
+}
+vec2 poleToPole(float line, float s) // line: 0 the middle, to either side a pole; s: 0 far up, 1 on the ground
+{
+    float l = abs(line), from = mix(1.00, 0.02, smoothstep(0.15, 1.2, l)), a = mix(from, 3.14159, s), den = cosh(line) - cos(a);
+    return POLES * vec2(0.0, 1.0) + POLES.x * vec2(sinh(line), sin(a)) / den;
+}
+vec3 fieldAt(uint i, float seed, float time, out vec3 ax, out float w)
+{
+    float role = hash(seed * 19.1), much = u.n.x, own = u.n.y, rest = u.n.z, t = u.l.y * 0.6;
+    vec3 r = loose(i, 1u), q = loose(i, 2u), e = loose(i, 3u);
+    float net = u.n.w; // the other way they lie: across, in wide bows over the ground
+    bool lone = false;
+    float n = lone ? floor(r.x * 3.0) + 300.0 : floor(r.x * 190.0), mine = hash(n * 0.731 + 0.2), other = hash(n * 1.37 + own * 0.173);
+    float line = lone ? (n - 301.0) * 0.62 + 0.35 * (hash(n * 3.3 + floor(own / 4.0) * 0.37) - 0.5) : mix(-2.9, 2.9, (n + 0.5 + 0.7 * (mine - 0.5)) / 190.0);
+    if (!lone) line += 0.060 * sin(line * 8.0 + own * 1.3) + 0.028 * sin(line * 21.0 + own * 2.9); // they run in bundles
+    if (!lone) line += (floor(q.z * 3.0) - 1.0) * 0.0035 * hash(n * 5.1); // some are two or three
+    float s = r.y;
+    vec2 p = poleToPole(line, s), p2 = poleToPole(line, s + 0.0025);
+    bool hub = net > 1.5;
+    if (hub) {
+        line = mix(-2.2, 1.0, (n + 0.5 + 0.7 * (mine - 0.5)) / 190.0);
+        float a = s * 6.28318, a2 = a + 0.012;
+        p = HUB + exp(line - petals(a, line, much, own)) * vec2(sin(a), cos(a));
+        p2 = HUB + exp(line - petals(a2, line, much, own)) * vec2(sin(a2), cos(a2));
+    } else if (net > 0.5) {
+        float R = 1.15 + 2.75 * (n + 0.5 + 0.25 * (mine - 0.5)) / 190.0, a = mix(2.75, 0.40, s), a2 = mix(2.75, 0.40, s + 0.0025);
+        p = vec2(0.12, -2.10) + R * vec2(cos(a), sin(a));
+        p2 = vec2(0.12, -2.10) + R * vec2(cos(a2), sin(a2));
+    }
+    float far = 1.0 + 1.1 * hash(n * 2.9), bent = much * (hub ? 0.25 : lone ? 1.5 : 1.0);
+    float nets = min(net, 1.0);
+    float fold, fold2;
+    p = crooked(p, bent, own, t, nets, fold);
+    p2 = crooked(p2, bent, own, t, nets, fold2);
+    vec2 d = p2 - p;
+    float l = max(length(d), 1e-5), here = 0.0, late = 0.0;
+    here = washAt(u.node[0], net, p, line, own);
+    late = washAt(u.node[1], net, p, line, own - 1.0);
+    float light = rest * (0.3 + 2.0 * mine * mine) + (here + late) * (0.22 + mix(2.1 * other * other * other, 0.45, nets)) * (1.0 + 2.2 * fold * much);
+    // Short bright places lie in rows across many of the lines.
+    float dash = smoothstep(0.70, 0.84, bumps(vec2(p.x * 2.3 + own * 5.1, p.y * 9.0 - 0.6 * p.x * p.x + own * 3.3))) * step(0.35, other) * (1.0 - nets);
+    if (net > 0.5 && !hub) { // in the dark only some are left, a few side by side, for a part of their way
+        float few = floor(n / 4.0), on = step(0.80, hash(few * 1.7 + floor(own * 0.5) * 0.37));
+        dash = on * smoothstep(0.50, 0.68, bumps(vec2(s * 4.5 + few * 7.1 + own, few))) * (0.5 + other);
+    }
+    // The lines themselves are drawn in pane.frag; these are the grains that fly along them.
+    light = min(light, 0.8) / (1.0 + 4.0 * fold) * 0.22 * pow(e.z, 5.0) * 6.0 * (1.0 - rest) + dash * 0.5 * (0.15 + 0.5 * (here + late)) * e.y;
+    p += (hash3(seed * 3.1).xy - 0.5) * 0.06 * e.z;
+    float tint = here * (0.4 + q.y) > late * (0.4 + e.z) ? u.node[0].z : u.node[1].z;
+    if (hash(n * 4.1) < 0.12) tint = mod(tint + 1.0, 3.0);
+    if (dash > 0.5 || (here + late) * other > 0.80 && e.x < 0.40) tint = 3.0;
+    if (lone) { light = 1.1; tint = 3.0; p += (e.yz - 0.5) * 0.0035; }
+    float long_ = clamp(l * 2.2, 0.0015, 0.05);
+    ax = vec3(d / l, 0.0) * long_;
+    w = told(light * (0.5 + 0.7 * q.x) * smoothstep(0.0, 0.02, 1.0 - s), tint, clamp((lone ? 0.0022 : 0.0012 + (0.0020 + 0.0080 * min(here + late, 1.0)) * mine * mine * mine) / long_, 0.03, 1.0));
+    return vec3((p - vec2(0.0, 0.22)) * (4.6 + far) / 4.6, -far);
+}
+
+vec3 arcsAt(uint i, float seed, float time, out vec3 ax, out float w)
+{
+    vec3 r = loose(i, 1u), q = loose(i, 2u), e = loose(i, 3u);
+    const float share[9] = float[9](0.34, 0.51, 0.55, 0.62, 0.84, 0.92, 0.96, 0.98, 1.01);
+    int k = 0;
+    while (k < 8 && r.x > share[k]) ++k;
+    vec4 at = windowAt(k, u.n.x);
+    vec4 one = u.node[int(r.y * 8.0)];
+    float ring = floor(q.x * 11.0), own = hash(ring * 0.917 + one.z * 0.371), own2 = hash(ring * 1.31 + one.z * 0.613 + float(k) * 0.77);
+    float off = 0.25 * pow((ring + own) / 11.0, 1.2), R = 0.86 * one.x - off;
+    bool dots = k == 8 || (own2 > 0.86 && k != 5), soft = k == 5 || k == 6;
+    float a = (q.y * 2.0 - 1.0), angle = at.x + at.y * a * (0.75 + 0.25 * own2);
+    float in_ = smoothstep(at.z - 0.03, at.z + 0.03, R) * (1.0 - smoothstep(at.w - 0.10, at.w + 0.04, R));
+    float light = one.y * in_ * exp(-0.38 * one.x) * (0.30 + 5.5 * own2 * own2 * own2) * (1.0 - smoothstep(0.45, 1.0, abs(a)));
+    if (dots) light *= 2.2 * step(0.5, fract(angle * max(R, 0.1) * 32.0));
+    if (k == 7) light *= 0.5;
+    if (k == 6) light *= 0.35;
+    R += (e.x + e.y - 1.0) * (soft ? 0.014 : 0.0026);
+    vec2 d = vec2(cos(angle) * 1.06, sin(angle));
+    ax = vec3(-d.y, d.x, 0.0) * (dots ? 0.004 : 0.016) * clamp(R, 0.15, 1.0);
+    w = told(light * (0.5 + e.z), e.z < 0.5 ? 3.0 : 4.0, dots ? 0.6 : 0.10);
+    return vec3(d * max(R, 0.0), 0.0) * (5.2 / 4.6) + vec3(0.0, 0.02, -0.6);
+}
+
+// Places that build something one can recognise: 1 a bowl of sweeping lines around the subject,
+// 2 a tunnel of arches, 3 strings of points hanging down, 4 rings. Every strand is a line with a spray.
+vec3 worldAt(float seed, float shape, float strands, float time, float bass)
+{
+    float strand = floor(hash(seed * 37.7 + 1.0) * strands);
+    float own = hash(strand * 0.731 + 3.0), own2 = hash(strand * 1.37 + 8.0);
+    float s = hash(seed * 71.3);
+    vec3 jit = hash3(seed * 5.0) - 0.5;
+    float spray = hash(seed * 47.0);
+    jit *= spray < 0.62 ? 0.010 : 0.03 + 0.34 * pow((spray - 0.62) / 0.38, 3.0);
+    float floorY = -0.92;
+    if (shape < 1.5) {
+        float R = 0.5 + 2.9 * pow(own, 0.8);
+        float a = (fract(s + time * (0.012 + 0.02 * own2)) * 2.0 - 1.0) * 1.62; // 0: in front, below the subject
+        float side = sin(a);
+        vec3 p = vec3(side * R * 1.12, 0.0, cos(a) * R * 0.46 - 0.30);
+        float rise = (0.16 + 0.55 * own2) * pow(abs(side), 2.6) * R * 0.62;
+        p.y = floorY + 0.05 * (1.0 - own) + rise + (own2 - 0.5) * 0.22 * side;
+        p.y += 0.035 * sin(a * 5.0 + time * 1.3 + own * 40.0) * (0.4 + R * 0.5);
+        p.y += bass * 0.16 * abs(side) * sin(a * 3.0 - time * 6.0 + own * 6.0);
+        return p + jit;
+    }
+    if (shape < 2.5) {
+        float role = hash(seed * 19.1), gap = 1.15, n = 10.0;
+        float halfW = 1.18 + 0.05 * bass, leg = 1.35;
+        float len = 2.0 * leg + 3.14159 * halfW;
+        float k = mod(strand, n), line = floor(strand / n);
+        float z = -8.0 + mod(k * gap + time * 0.45, n * gap);
+        if (role > 0.86) { // points on the ground
+            return vec3((s - 0.5) * 2.0 * halfW, floorY, -8.0 + mod(hash(seed * 23.0) * 11.5 + time * 0.45, 11.5)) + jit * 0.5;
+        }
+        if (role > 0.78) { // beams that join the arches
+            s = (floor(s * 9.0) + 0.5) / 9.0;
+            z = -8.0 + mod(hash(seed * 23.0) * 11.5 + time * 0.45, 11.5);
+            line = 0.0;
+        }
+        if (role < 0.40) { // between the arches: rings of single bright points, one behind the other (24:10 of the show)
+            s = (floor(s * 84.0) + 0.5) / 84.0;
+            z = -8.0 + mod((floor(rand3(seed, 41u).x * 40.0) + 0.5) * 0.2875 + time * 0.45, 11.5);
+            line = 2.0;
+            jit *= 0.35;
+        }
+        halfW += line * 0.055;
+        float at = s * len;
+        vec3 p;
+        if (at < leg) p = vec3(-halfW, floorY + at, z);
+        else if (at > len - leg) p = vec3(halfW, floorY + len - at, z);
+        else { float a = 3.14159 * (1.0 - (at - leg) / (len - 2.0 * leg)); p = vec3(cos(a) * halfW, floorY + leg + sin(a) * halfW, z); }
+        p.z += line * 0.05;
+        return p + jit * 0.8;
+    }
+    if (shape < 3.5) {
+        float role = hash(seed * 19.1);
+        float x = own * 6.6 - 3.3, z = -2.6 + 3.0 * own2;
+        float f = fract(s - time * (0.05 + 0.10 * own2)); // 1: at the top
+        if (role > 0.90) return vec3((s - 0.5) * 5.6, floorY, -2.4 + 3.2 * hash(seed * 23.0)) + jit * 0.4;
+        if (abs(x) < 0.85) z = -1.0 - 1.6 * own2;
+        x *= mix(1.0, 0.62, f); // they lean together high above
+        return vec3(x, mix(floorY, 2.1, f), z) + jit * vec3(1.0, 1.0, 0.6);
+    }
+    if (shape < 4.5) {
+    float ring = mod(strand, 18.0);
+    float R = (0.78 + 0.075 * ring + 0.10 * step(5.5, ring) + 0.10 * step(11.5, ring)) * (1.0 + 0.10 * bass * sin(ring * 0.7 - time * 7.0));
+    float turn = time * (mod(ring, 2.0) < 0.5 ? 0.16 : -0.11) + floor(ring / 6.0) * 1.1;
+    float a = (floor(s * 3.0) + 0.06 + 0.88 * fract(s * 3.0)) / 3.0 * 6.28318 + turn; // three pieces, with gaps
+    vec3 p = vec3(cos(a) * R, sin(a) * R + 0.02, -1.0 + 0.055 * ring);
+    return p + jit * 0.6;
+    }
+    if (shape < 5.5) { // a dome: ribs that rise all around and meet overhead, motes in the air between them
+        float role = hash(seed * 19.1);
+        if (role > 0.86) {
+            vec3 r = rand3(seed, 23u);
+            vec3 p = vec3((r.x - 0.5) * 6.4, floorY + 0.1 + r.y * 2.6, -3.0 + r.z * 4.4);
+            p += 0.12 * vec3(sin(time * 0.31 + seed * 40.0), sin(time * 0.23 + seed * 70.0), sin(time * 0.27 + seed * 90.0));
+            p.y += 0.3 * bass * (r.x - 0.5);
+            return p;
+        }
+        if (role > 0.76) return vec3((s - 0.5) * 6.0, floorY, -3.2 + 4.2 * hash(seed * 23.0)) + jit * 0.4;
+        float two = step(0.5, hash(seed * 61.7)); // each rib is two lines
+        float phi = ((strand + 0.5) / strands * 2.0 - 1.0) * 2.05 + two * 0.03; // 0: straight behind
+        float R = 2.7 * (1.0 + 0.03 * bass * sin(strand * 1.3 - time * 5.0));
+        float f = fract((floor(s * 64.0) + 0.5) / 64.0 + time * 0.006); // beads, climbing slowly
+        float th = f * 1.5;
+        return vec3(R * cos(th) * sin(phi), floorY + R * sin(th), -0.7 - R * cos(th) * cos(phi)) + jit * 0.45;
+    }
+    if (shape < 6.5) { // a fountain: jets that rise in a ring around the subject and meet above it
+        float role = hash(seed * 19.1);
+        float phi = (strand + 0.5) / strands * 6.28318;
+        vec2 dir = vec2(sin(phi), cos(phi));
+        vec3 base = vec3(dir.x * 1.6, floorY, -0.35 + dir.y * 0.85);
+        if (role > 0.84) { // what falls back lies around each jet's foot
+            float a = s * 6.28318, r = 0.04 + 0.5 * hash(seed * 23.0);
+            return base + vec3(cos(a) * r, 0.0, sin(a) * r * 0.6) + jit * 0.3;
+        }
+        float f = fract(s + time * (0.16 + 0.05 * own2)); // 0: at the foot
+        float high = 1.7 + 0.3 * own2 + 0.5 * bass;
+        float in_ = pow(f, 1.6) * 0.94;
+        vec3 p = vec3(mix(base.x, 0.0, in_), floorY + high * (1.0 - (1.0 - f) * (1.0 - f)), mix(base.z, -0.35, in_));
+        p.xz += vec2(dir.y, -dir.x) * 0.05 * sin(f * 9.0 + time * 2.0 + own * 30.0) * f;
+        return p + jit * (0.5 + 3.0 * f * f);
+    }
+    if (shape < 7.5) { // flakes everywhere, sinking slowly
+        vec3 r = rand3(seed, 23u);
+        float fall = fract(r.y - time * (0.02 + 0.03 * hash(seed * 31.0)));
+        vec3 p = vec3((r.x - 0.5) * 7.6, floorY + fall * 3.3, -3.6 + r.z * 5.4);
+        p.x += 0.16 * sin(time * 0.8 + seed * 50.0) + 0.3 * bass * (hash(seed * 3.3) - 0.5);
+        p.z += 0.12 * sin(time * 0.6 + seed * 80.0);
+        return p;
+    }
+    if (shape < 8.5) { // smoke: threads that rise from a few places on the ground, carried by the flow
+        float src = mod(strand, 7.0);
+        vec3 r = hash3(src * 3.71 + 1.0);
+        vec3 at = vec3((src / 6.0 - 0.5) * 5.4 + (r.x - 0.5) * 0.5, floorY, -2.3 + 2.4 * r.y);
+        if (abs(at.x) < 0.8) at.z = -1.7 - r.y; // behind the subject, not through it
+        float a = own * 6.28318, rad = 0.04 + 0.30 * own2;
+        at += vec3(cos(a) * rad, 0.0, sin(a) * rad * 0.6);
+        float h = fract(s - time * 0.035 * (0.6 + own2)); // how far up it has come
+        for (int k = 0; k < 12; ++k) {
+            vec3 f = flow(at * 1.6 + src * 5.0, time * 0.22) * 0.34 + flow(at * 4.5 + own * 3.0, time * 0.4) * 0.20 + flow(at * 11.0 + own2 * 7.0, time * 0.6) * 0.07;
+            at += (vec3(0.0, 1.0, 0.0) + f * vec3(1.0, 0.45, 0.8)) * h * 2.9 / 12.0;
+        }
+        return at + jit * (0.4 + 2.2 * h);
+    }
+    if (shape > 9.5 && shape < 10.5) { // stars that stream past us, around a dark middle
+        vec3 r = rand3(seed, 23u);
+        float f = fract(r.x + time * (0.03 + 0.05 * r.y)); // 0: far away, at the middle
+        float a = r.z * 6.28318 + 0.9 * f + time * 0.04;
+        float rad = (0.40 + 3.9 * pow(f, 1.4) * (0.55 + 0.9 * r.y)) * (1.0 + 0.05 * bass);
+        return vec3(cos(a) * rad, sin(a) * rad * 0.8, -4.6 + 6.6 * f);
+    }
+    if (shape > 11.5 && shape < 12.5) { // clouds: sheets of points drawn out by a slow flow, around and behind the subject
+        vec3 r = hash3(strand * 3.71 + 1.0);
+        float a = (r.x * 2.0 - 1.0) * 2.0, rad = (1.3 + 2.0 * r.y) * (1.0 + 0.05 * bass); // 0: straight behind
+        vec3 at = vec3(sin(a) * rad * 1.2, floorY + 0.25 + 2.2 * r.z * r.z, -0.7 - cos(a) * rad * 0.9);
+        at += (rand3(seed, 31u) - 0.5) * vec3(0.55, 0.3, 0.55) * (0.3 + own2);
+        for (int k = 0; k < 12; ++k) {
+            vec3 f = flow(at * 0.9 + strand * 0.37, time * 0.12) + 0.5 * flow(at * 2.6 + own * 5.0, time * 0.2);
+            at += f * s * 2.1 / 12.0;
+        }
+        at.y = max(at.y, floorY + 0.02);
+        return at + jit * (0.3 + 1.2 * s);
+    }
+    if (shape > 24.5) return dustAt(seed, u.l.y); // the light over the edge of a world is light.frag's: only dust here
+    if (shape > 18.5) { // after ILLENIUM's Sphere show, measured on the video; paint.comp knows the same numbers
+        float run = u.l.w, role = hash(seed * 19.1), TAU = 6.28318;
+        vec3 r = rand3(seed, 23u), r2 = rand3(seed, 29u);
+        if (shape < 19.5) { // at the speed of light: broad ribbons and thin lines out of one bright point, long right after a beat
+            if (role < 0.05) { float a = r.x * TAU, rr = 0.9 * r.y * r.y; return withUs(vec3(cos(a) * rr, sin(a) * rr + 0.05, -11.5)); }
+            float one = floor(r.x * 260.0);
+            vec3 h = rand3(one + 1.0, 61u);
+            bool thin = hash(one * 1.9) > 0.78;
+            float go = u.m.y * exp(-2.4 * u.m.x);
+            float far = 0.30 + 3.6 * pow(hash(one * 0.77), 1.4);
+            float len = (thin ? 1.2 + 2.0 * h.z : 3.0 + 5.0 * h.z) * (0.7 + 1.8 * go + 0.4 * bass);
+            float z = -13.0 + mod(h.y * 17.0 + u.l.y * 2.0 + run * 2.2, 17.0) - r.y * len;
+            vec2 d = vec2(cos(h.x * TAU), sin(h.x * TAU));
+            float wide = thin ? 0.006 : (0.035 + 0.11 * hash(one * 2.9)) * pow(far, 0.8);
+            float across = (r.z + r2.x - 1.0) * wide * (1.0 - 0.6 * r.y); // pointed at its tail
+            return withUs(vec3(d * far * vec2(1.15, 1.0) + vec2(-d.y, d.x) * across + d * (r2.y - 0.5) * 0.01 + vec2(0.0, 0.05), z));
+        }
+        if (shape < 20.5) { // a tunnel of rings that fills everything; with every beat it comes two rings nearer and lights up
+            float k8 = mod(floor(run / 8.0), 8.0);
+            float way = k8 < 0.5 ? 0.0 : k8 < 1.5 ? 1.0 : k8 < 2.5 ? 0.0 : k8 < 3.5 ? 3.0 : k8 < 4.5 ? 2.0 : k8 < 5.5 ? 0.0 : k8 < 6.5 ? 1.0 : 4.0;
+            if (role < 0.07) { // what glows at its far end
+                float a = r.x * TAU, rr = 1.05 * sqrt(r.y) * (0.72 + 0.28 * cos(5.0 * a + time * 0.8 + 6.0 * r.y)) * (1.0 + 0.25 * bass);
+                return withUs(vec3(cos(a) * rr, sin(a) * rr + 0.03, -19.5 - 2.0 * r.z));
+            }
+            float count = 40.0, j, R, th = r.z * TAU;
+            if (role < 0.15) { j = floor(r.x * 3.0) * 13.3 + 2.0; R = 1.42; } // three thin white rings
+            else { j = floor(r.x * count); R = 1.22 * (1.0 + 0.02 * floor(r.y * 3.0) + 0.006 * (r2.x - 0.5)); }
+            float a = mod(j - run * 2.0 - time * 0.15, count), D = 1.2 * pow(1.078, a);
+            float phi = th + time * 0.25 * (mod(j, 2.0) < 0.5 ? 1.0 : -1.0) + j * 0.7, q = phi + a * 0.04 + time * 0.1;
+            float form = 1.0;
+            if (role >= 0.15) {
+                if (way > 0.5 && way < 1.5) form = 1.0 + 0.10 * cos(7.0 * q) + 0.05 * cos(3.0 * q + 1.0); // wavy
+                else if (way > 1.5 && way < 2.5) form = 0.92 + 0.22 * cos(5.0 * q);                   // petals
+                else if (way > 2.5) { // a triangle, a square, their corners a little round
+                    float part = TAU / (way < 3.5 ? 3.0 : 4.0);
+                    form = mix(1.0, 1.3 * cos(part * 0.5) / cos(mod(q + 0.5236, part) - part * 0.5), 0.85);
+                }
+            }
+            R *= form * (1.0 + 0.04 * bass);
+            return withUs(vec3(cos(phi) * R, sin(phi) * R + 0.03, 4.6 - D) + jit * 0.02);
+        }
+        if (shape < 22.5) { // a black hole: a few broad bands of light around it, the far half of them bent up over it
+            const float R = 0.66;
+            vec3 O = vec3(0.0, 0.12, -0.3);
+            if (role < 0.06 && holeBorn(u.g.z) < 0.01) { float th = r.x * TAU; return O + vec3(cos(th), sin(th), 0.0) * R * (1.03 + 0.03 * r.y * r.y) * holeSize(u.g.z) + jit * 0.02; }
+            float rad, th, thin = 0.0;
+            if (role < 0.93) {
+                float line = floor(pow(r.y, 1.2) * 10.0);
+                rad = 1.0 + 0.15 * line + (r.z + r2.x - 1.0) * 0.06;
+                th = r.x * TAU + time * 0.9 / pow(rad, 1.5);
+            } else { // what is torn away from far outside
+                float f = fract(r.y + time * 0.05 + run * 0.02);
+                rad = 1.0 + 3.4 * pow(1.0 - f, 1.4);
+                th = floor(r.x * 5.0) * 1.2566 + 2.6 * log(rad) + time * 0.10 + 0.5 * (r.z - 0.5) * rad;
+                thin = 1.0;
+            }
+            float c = cos(th), s1 = sin(th); // s1 < 0: behind it
+            float wave = 0.0;
+            for (int k = 0; k < 2; ++k) { vec2 b = k == 0 ? u.m.xy : u.m.zw; float q = (rad - 0.9 - 3.6 * b.x) / 0.22; wave += b.y * exp(-q * q - 1.5 * b.x); }
+            vec3 flat_ = vec3(c * rad * 0.82, 0.08 * wave + 0.015 * sin(th * 2.0 + time * 0.5) * rad, s1 * rad * 0.72);
+            flat_.yz = vec2(flat_.y * 0.975 - flat_.z * 0.222, flat_.y * 0.222 + flat_.z * 0.975); // tilted towards us
+            float over = R * (1.10 + 0.22 * (rad - 1.0)) * (1.0 + 0.05 * bass);
+            vec3 bent = vec3(c * over, -s1 * over, -0.15);
+            float w = smoothstep(0.02, 0.55, -s1) * exp(-0.9 * max(rad - 1.6, 0.0)) * (1.0 - 0.8 * thin);
+            vec3 p = O + mix(flat_, bent, w) * holeSize(u.g.z);
+            float born = holeBorn(u.g.z);
+            if (born > 0.001) { // not yet a ring: threads that shoot out of the middle and turn back
+                float lot = floor(r.x * 64.0), a = hash(lot * 1.7 + 0.4) * TAU, f = hash(seed * 83.1);
+                float far = (0.5 + 1.9 * hash(lot * 2.9)) * (1.0 - exp(-6.0 * u.g.z)) * f;
+                vec3 out_ = O + vec3(cos(a) * 1.35, sin(a) * 0.75, 0.5 * (hash(lot * 4.1) - 0.5)) * far;
+                out_ += flow(out_ * 1.8 + lot, time * 0.3) * 0.16 * far;
+                p = mix(p, out_, born);
+            }
+            if (thin > 0.5) p += flow(p * 1.6, time * 0.25) * 0.09 + flow(p * 5.0, time * 0.4) * 0.03;
+            return p + jit * (0.03 + 0.5 * thin);
+        }
+        if (shape < 23.5) { // two galaxies: bowls of threads, seen from inside their pair; see Conductor::twins
+            bool second = r.x > 0.52;
+            vec3 q = rand3(seed, 31u);
+            float open = u.n.x, side = second ? 1.0 : -1.0;
+            float rad, th, up = 0.0;
+            if (role < 0.07) { float z = 2.0 * q.x - 1.0, R = 0.24 * r.y * r.y; rad = R * sqrt(1.0 - z * z); up = R * z * (1.0 - 0.8 * r.y); th = r.z * TAU + side * time * 0.4; } // its core
+            else if (role < 0.14) { // a bright arc close to it, always in the same place: the grains run through it
+                float s = fract(r.y + time * 0.035), w = sin(3.14159 * s);
+                rad = 0.345 + 0.05 * sin(s * 3.0 + 0.6) + (q.x + q.y - 1.0) * (0.02 + 0.055 * w) + 0.014 * sin(s * 17.0 + time * 0.2);
+                th = second ? -2.5 + 2.75 * s : 0.15 - 2.2 * s;
+            } else if (role < 0.23) { // the haze between the two
+                rad = 0.06 + 0.52 * sqrt(r.y);
+                th = r.z * TAU + side * time * 0.12;
+            } else if (role > 0.985) { // light in the air between them
+                vec3 p = vec3((q.x + q.y - 1.0) * mix(1.9, 0.75, u.n.y), (r.y + r.z - 1.0) * 1.5 + 0.1, -1.9 - q.z);
+                return withUs(p);
+            } else { // threads: each has its own distance, close ones go round faster
+                float one = floor(r.y * 430.0) + (second ? 1000.0 : 0.0);
+                vec3 h = rand3(one + 1.0, 71u), h2 = rand3(one + 1.0, 73u);
+                float at = 0.24 + 0.80 * pow(h.x, 0.85);
+                at += 0.022 * sin(at * 34.0);
+                float s = r.z, len = (0.5 + 2.4 * h.y * h.y) * (1.25 - 0.5 * at);
+                th = h.z * TAU + side * (s * len + time * 0.055 * pow(at, -1.3));
+                rad = at - (s - 0.5) * len * mix(0.035, 0.17, smoothstep(0.45, 1.05, at)); // further out they open wider
+                rad += (q.x + q.y - 1.0) * (0.006 + 0.045 * h2.x * h2.x) * (0.35 + sin(3.14159 * s));
+                rad += 0.010 * sin(th * 5.0 + one) + 0.008 * sin(th * 13.0 + one * 1.7);
+                up = (h2.y - 0.5) * 0.07 + (q.z - 0.5) * 0.02;
+            }
+            rad *= 1.0 + 0.025 * bass;
+            // Before they go off everything is in the core, and a few arcs are thrown round it.
+            float first = role < 0.07 ? rad : role < 0.14 ? 0.11 + 0.05 * sin(time * 5.0 + r.y * 2.0) + 0.02 * q.x : 0.05 * sqrt(-2.0 * log(max(q.y, 0.004)));
+            if (open < 0.999 && role < 0.14) th += side * time * 7.0 * (1.0 - open);
+            float mine = pow(open, 0.6 + 1.4 * q.z);
+            rad = mix(first, rad, mine);
+            vec3 n = normalize(second ? vec3(-0.86, 0.10, 0.60) : vec3(0.78, 0.30, 0.64));
+            vec3 ex = normalize(cross(vec3(0.0, 1.0, 0.0), n)), ey = cross(n, ex);
+            float size = mix(second ? 1.68 : 1.76, second ? 2.2 : 2.1, u.n.y);
+            vec3 p = (ex * cos(th) + ey * sin(th)) * rad + n * (up * open + 0.26 * rad * rad * open);
+            p += flow(p * 3.1 + side * 4.0, time * 0.07) * 0.030 * smoothstep(0.3, 1.0, rad) + flow(p * 9.0, time * 0.1) * 0.008 * smoothstep(0.4, 1.0, rad);
+            p *= size;
+            // The pair rolls over as one; what hangs above shows us its under side, what lies below its upper side.
+            float a = u.n.y * 1.50, t = u.n.y * (second ? 0.10 : 0.60) * side;
+            p.xy = vec2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a));
+            p.yz = vec2(p.y * cos(t) - p.z * sin(t), p.y * sin(t) + p.z * cos(t));
+            float ca = cos(a), sa = sin(a);
+            vec3 C = second ? vec3(1.62 * (1.0 - u.n.y) + 0.02, 0.48 + 0.36 * sa, -1.6) : vec3(-1.66 * sqrt(max(ca, 0.0)) + 0.35 * u.n.y, 0.45 - 1.92 * sa * sa, -1.4);
+            C.xy = mix(vec2(side * 1.25, 0.30), C.xy, open);
+            return withUs(C + p);
+        }
+        // a ball of curved ribbons of light: sixteen beats it grows until it fills everything, then it falls back together
+        float one = floor(r.x * 380.0), g = fract(run / 16.0);
+        vec3 h = rand3(one + 1.0, 67u);
+        float zz = 2.0 * h.x - 1.0, w = sqrt(1.0 - zz * zz);
+        vec3 dir = vec3(w * cos(h.y * TAU), w * sin(h.y * TAU), zz);
+        float most = mix(1.0, 3.8, pow(min(g * 16.0 / 15.0, 1.0), 1.6)) * (1.0 - smoothstep(0.9375, 1.0, g)) + smoothstep(0.9375, 1.0, g);
+        float t = role < 0.10 ? 1.0 - 0.05 * r.y : r.y;
+        float far = most * (0.35 + 0.85 * h.z * h.z) * (1.0 + 0.10 * bass);
+        vec3 bend = flow(dir * 1.5 + h * 3.0, time * 0.12) * 0.22 * t * t + flow(dir * 2.0 + t * 1.6 + h, time * 0.2) * 0.07 * t;
+        vec3 p = (dir * t + bend) * far;
+        p.y -= 0.05 * t * t * far;
+        p += (r2 - 0.5) * (0.008 + 0.03 * t * hash(one * 5.3));
+        return withUs(vec3(0.0, 0.15, -1.1) + p);
+    }
+    if ((shape > 13.5 && shape < 14.5) || shape > 17.5) return dustAt(seed, u.l.y); // dust, for balls of light to go off in (paint.comp)
+    if (shape > 14.5 && shape < 15.5) { // an eye: a wall of grains that turns around a dark opening
+        vec3 r = rand3(seed, 23u);
+        if (hash(seed * 19.1) > 0.975) { // splinters that hang in the opening and turn the other way
+            float one = floor(r.x * 46.0), a = hash(one * 0.77) * 6.28318 - time * (0.10 + 0.12 * hash(one * 1.3)), rr = 0.62 + 0.34 * hash(one * 2.1);
+            vec3 q = rand3(seed, 29u) - 0.5;
+            return vec3(cos(a) * rr * 0.95, sin(a) * rr * 1.05 + 0.05, -0.9 + 1.0 * hash(one * 3.7)) + normalize(q + 1e-4) * 0.018 * (0.4 + hash(one * 5.1)) * r.y;
+        }
+        float out_ = pow(r.x, 0.75), rad = 1.02 + 2.9 * out_;                       // 0: at the rim of the opening
+        rad += 0.05 * sin(rad * 9.0 - time * 1.1) + 0.10 * bass * exp(-2.5 * out_);
+        float a = r.y * 6.28318 + time * 0.42 / (0.6 + rad) + 0.25 * sin(rad * 2.2 + time * 0.15);
+        vec3 p = vec3(cos(a) * rad * 1.05, sin(a) * rad * 1.12 + 0.05, -1.5 + 1.5 * out_ + 0.35 * (r.z - 0.5));
+        return p + flow(p * 1.4, time * 0.2) * 0.05;
+    }
+    if (shape > 15.5 && shape < 16.5) { // open land: rows of points over hills that come towards us, mountains far away, a few stars
+        if (hash(seed * 19.1) > 0.94) {
+            vec3 r = rand3(seed, 23u);
+            return vec3((r.x - 0.5) * 11.0, 0.35 + 2.4 * r.y, -6.0 + r.z * 1.5);
+        }
+        vec3 r = rand3(seed, 41u);
+        float gone = time * 0.30;
+        float z = 2.2 - 8.6 * (floor(r.x * 150.0) + 0.5) / 150.0;   // rows
+        z = 2.2 - mod(2.2 - z - mod(gone, 8.6), 8.6);
+        float x = (floor(r.y * 420.0) + 0.5) / 420.0 * 11.0 - 5.5, zz = z - gone;
+        float side = smoothstep(0.5, 3.2, abs(x)), back = smoothstep(-0.5, -5.5, z);
+        float hill = 0.5 + 0.5 * sin(x * 1.1 + 0.7 * sin(zz * 0.8)) * sin(zz * 0.9 + 0.5 * sin(x * 0.7));
+        float ridge = 1.0 - abs(sin(x * 1.7 + 1.3 * sin(zz * 1.1)) * cos(zz * 1.5 + 0.8 * sin(x * 1.3)));
+        float y = floorY + (0.10 + 0.75 * side + 0.55 * back * (0.3 + 0.7 * side)) * (0.45 * hill + 0.75 * ridge * ridge * (0.2 + side));
+        float near = length(vec2(x, z + 0.3));
+        for (int k = 0; k < 2; ++k) { vec2 b = k == 0 ? u.m.xy : u.m.zw; float q = (near - 4.0 * b.x) / 0.35; y += 0.16 * b.y * exp(-q * q - 1.2 * b.x); } // a beat runs outwards over it
+        return vec3(x, y, z) + jit * vec3(0.10, 0.05, 0.10);
+    }
+    if (shape > 16.5 && shape < 17.5) { // stage lamps in two rows that lead away from us, their beams, and the pools they throw
+        float lamp = mod(strand, 12.0), side = mod(lamp, 2.0) < 0.5 ? -1.0 : 1.0, row = floor(lamp * 0.5), role = hash(seed * 19.1);
+        vec3 r = rand3(seed, 23u);
+        vec3 head = vec3(side * (0.95 + 0.30 * row), 1.28 - 0.06 * row, 0.35 - 0.85 * row);
+        vec3 dir = normalize(vec3(side * (0.10 + 0.22 * sin(time * 0.45 + row * 0.9)), -1.0, 0.12 * sin(time * 0.37 + row * 1.7)));
+        float a = r.x * 6.28318;
+        if (role < 0.05) return head + 0.045 * normalize(rand3(seed, 29u) - 0.5 + 1e-4);
+        float far = (floorY - head.y) / dir.y, open = 0.16;
+        if (role > 0.80) { float rr = sqrt(r.y) * open * far; return vec3(head.x + dir.x * far + cos(a) * rr, floorY, head.z + dir.z * far + sin(a) * rr); }
+        float t = pow(r.y, 0.8) * far, rr = sqrt(r.z) * open * t;
+        return head + dir * t + vec3(cos(a) * rr, 0.0, sin(a) * rr);
+    }
+    if (shape > 12.5 && shape < 13.5) { // two loudspeakers behind the subject, one on each side: the bass moves their cones
+        float side = mod(strand, 2.0) < 0.5 ? -1.0 : 1.0, role = hash(seed * 19.1), q = rand3(seed, 41u).x;
+        vec3 O = vec3(side * 2.0, 0.22, -1.5);
+        vec3 ax = normalize(vec3(-side * 0.45, 0.0, 1.0)); // it faces us, turned a little to the middle
+        vec3 ex = normalize(cross(vec3(0.0, 1.0, 0.0), ax)), ey = cross(ax, ex);
+        float a = s * 6.28318, rr;
+        if (role < 0.30) rr = q < 0.3 ? 1.0 : q < 0.5 ? 0.92 : q < 0.8 ? 0.80 : 0.30; // rim, surround, edge of the cap
+        else if (role < 0.55) { a = (floor(s * 28.0) + 0.5) / 28.0 * 6.28318; rr = mix(0.30, 0.80, q); } // spokes on the cone
+        else if (role < 0.78) rr = 0.30 * sqrt(q); // the cap
+        else rr = mix(0.30, 0.80, q); // points on the cone
+        float cone = rr > 0.8 ? 0.0 : rr > 0.30 ? -0.32 * (0.8 - rr) / 0.5 : -0.32 + 0.13 * sqrt(max(0.0, 1.0 - rr * rr / 0.09));
+        float moves = clamp((0.92 - rr) / 0.12, 0.0, 1.0);
+        return O + (ex * cos(a) + ey * sin(a)) * rr * 1.05 + ax * (cone * 1.05 + bass * 0.34 * moves) + jit * 0.35;
+    }
+    if (shape > 10.5 && shape < 11.5) { // a ball of light behind the subject, and the beams it throws
+        vec3 O = vec3(0.0, 0.05, -1.2); // the subject stands in front of it
+        float R = 0.62 * (1.0 + 0.10 * bass), role = hash(seed * 19.1);
+        vec3 r = rand3(seed, 23u);
+        if (role < 0.12) {
+            float zz = 2.0 * r.x - 1.0, a = r.y * 6.28318, w = sqrt(1.0 - zz * zz);
+            return O + vec3(w * cos(a), w * sin(a), zz) * R * (role < 0.09 ? 1.0 : pow(r.z, 0.33));
+        }
+        float phi = -0.3 + (strand + 0.5) / strands * 3.74 + 0.10 * sin(time * 0.3 + strand * 1.7); // none into the ground
+        vec3 dir = normalize(vec3(cos(phi), sin(phi), 0.30 + 0.45 * own));
+        float t = fract(s + time * 0.07);
+        vec3 side = normalize(cross(dir, vec3(0.0, 0.0, 1.0)));
+        return O + dir * (R + t * t * 4.4) + (side * (r.x - 0.5) + cross(dir, side) * (r.y - 0.5)) * (0.02 + 0.16 * t);
+    }
+    // 9: the artist's mark alone, large. With the music it comes apart into threads and finds itself again.
+    float w = markWide(), apart = u.k.z;
+    vec3 p0 = markAt(seed * 113.0);
+    vec3 at = vec3(p0.xy * w, 0.0) + vec3(0.0, MARKY, -0.3);
+    at.xy += sqrt(hash(seed * 91.0)) * 0.0035 * w * vec2(cos(seed * 9000.0), sin(seed * 9000.0)); // many particles share one point of it: side by side they draw its lines
+    at.z += (hash(seed * 7.7) - 0.5) * 0.016 * (1.0 - apart); // flat: depth would smear it towards the edges of the view
+    if (apart > 0.005) { // its lines crackle: all that is close together is thrown the same way, so they stay lines; later threads run out of them
+        vec3 from = at;
+        float far = apart * apart * (hash(seed * 71.9) < 0.3 ? 0.10 + 0.75 * s * s : 0.16), beat = u.f.w * 0.37 + floor(time * 9.0) * 0.61 * step(apart, 0.8);
+        for (int k = 0; k < 10; ++k) {
+            vec3 f = 0.8 * flow(at * 3.6 + beat, time * 0.5) + flow(at * 11.0 + beat * 1.7, time * 0.9);
+            at += f * vec3(1.0, 1.0, 0.6) * far / 10.0;
+        }
+    }
+    return at + jit * 0.2 * (0.25 + apart);
+}
+
+// How much of the mark is in the way at this place of it (its width from -1 to 1).
+float markCovers(vec2 q)
+{
+    ivec2 g = ivec2((q / vec2(1.1, 1.1 * max(u.l.x, 0.02)) * 0.5 + 0.5) * 128.0);
+    return any(lessThan(g, ivec2(0))) || any(greaterThan(g, ivec2(127))) ? 0.0 : texelFetch(logo, g, 0).w;
+}
+// The wind blows upwards past the mark, spreading a little. What its strokes hold back leaves dark streaks above them.
+float inItsLee(vec3 at)
+{
+    float w = markWide(), tall = w * u.l.x, h = at.y - MARKY;
+    if (h < -tall || at.z > -0.05 || at.z < -2.0) return 0.0;
+    float x = at.x / (1.0 + 0.16 * max(h, 0.0)), sum = 0.0, top = min(h, tall);
+    for (int k = 0; k < 10; ++k) sum += markCovers(vec2(x, mix(-tall, top, (float(k) + 0.5) / 10.0)) / w) * 0.1;
+    return smoothstep(0.22, 0.62, sum) * exp(-0.4 * max(h - tall, 0.0));
+}
+
+// How far from the subject's surface (below 0 inside it).
+float solid(vec3 p)
+{
+    if (u.k.w > 0.5) return 9.0; // it is not there
+    float s = u.e.x, d = max(u.e.y, 0.05);
+    vec3 l = vec3(p.x / s, (p.y - u.h.y) / s, p.z / d);
+    float k = (4.6 - l.z) / 4.6; // the cover is drawn so that it fits from the front, see Cover.cpp
+    vec2 q = l.xy / k, size = vec2(u.h.z, 1.0);
+    vec4 b = textureLod(body, clamp(vec2(q.x / size.x, -q.y) * 0.5 + 0.5, 0.0, 1.0), 0.0);
+    float over = length(max(abs(q) - size, 0.0));
+    float side = (over > 0.0 ? max(b.x, 0.0) + over : b.x) * k * s;
+    return max(side, max(l.z - b.y, b.z - l.z) * d);
+}
+vec3 facing(vec3 p)
+{
+    const vec2 e = vec2(0.012, 0.0);
+    vec3 n = vec3(solid(p + e.xyy) - solid(p - e.xyy), solid(p + e.yxy) - solid(p - e.yxy), solid(p + e.yyx) - solid(p - e.yyx));
+    float l = length(n);
+    return l > 1e-6 ? n / l : vec3(0.0, 0.0, 1.0);
+}
+
+// New numbers every time (whole numbers: a fraction would run out of digits and clump).
+float roll(inout uint dice)
+{
+    dice = dice * 747796405u + 2891336453u;
+    uint w = ((dice >> ((dice >> 28u) + 4u)) ^ dice) * 277803737u;
+    return float((w >> 22u) ^ w) / 4294967296.0;
+}
+vec3 roll3(inout uint dice) { float a = roll(dice), b = roll(dice), c = roll(dice); return vec3(a, b, c); }
+
+// Loose particles that stream towards the subject, run into it, slide down along it and splash on the
+// ground. Nobody draws the subject: it shows because they cannot pass through it.
+void stream(uint i, float seed, vec3 pos, vec3 vel, float touch)
+{
+    float dt = u.a.y, time = u.a.x, shape = u.f.x > 0.02 ? 3.0 : u.g.y > 13.5 ? (u.g.y < 14.5 ? 10.0 : u.g.y < 15.5 ? 4.0 : u.g.y < 16.5 ? 1.0 : u.g.y < 18.5 ? 3.0 : u.g.y < 19.5 ? 10.0 : 4.0) : u.g.y, floorY = (shape > 3.5 && shape < 4.5) || (shape > 9.5 && shape < 10.5) ? -9.0 : -0.92; // rings and stars stand in the air
+    uint dice = i * 747796405u + uint(u.a.w) * 2891336453u;
+    vec3 c = vec3(u.i.z * u.e.x, u.i.w * u.e.x + u.h.y, u.j.x * u.e.y);
+    float halfW = max(u.j.y * u.e.x, 0.15), top = u.j.z * u.e.x + u.h.y;
+    bool curtain = shape > 2.5 && shape < 3.5 && hash(seed * 97.0) > 0.62; // falls past it, far and wide
+
+    bool gone = pos.y < -1.6 || pos.y > 3.2 || abs(pos.x) > 4.2 || pos.z < (shape > 1.5 && shape < 2.5 ? -4.2 : -6.5) || pos.z > 3.4
+             || (pos.y < floorY + 0.03 && roll(dice) < dt * 1.8)
+             || roll(dice) < dt * (touch > 0.5 ? 0.22 : 0.07);
+    if (gone) {
+        vec3 r = roll3(dice);
+        float r4 = roll(dice);
+        if (shape < 1.5) { // swept in along the bowl from both sides
+            float side = r4 < 0.5 ? -1.0 : 1.0, far = 1.1 + 1.9 * r.x;
+            pos = vec3(side * far, floorY + 0.10 * far * far + 0.5 * r.y * r.y, c.z + (r.z - 0.4) * 0.8);
+            vel = vec3(-side * 1.3, 0.1, 0.0);
+        } else if (shape < 2.5) { // blown into the tunnel from where we stand
+            pos = vec3(c.x + (r.x - 0.5) * 2.6 * halfW, mix(floorY, top + 0.25, r.y), 1.3 + 1.6 * r.z);
+            vel = vec3(0.0, 0.0, -1.6);
+        } else if (shape < 3.5) {
+            if (curtain) {
+                float line = floor(r.x * 80.0);
+                pos = vec3((line / 80.0 - 0.5) * 6.6, 1.5 + 1.5 * r.y, mix(-2.4, 0.5, hash(line * 0.77)));
+            } else pos = vec3(c.x + (r.x + roll(dice) - 1.0) * 1.7 * halfW, max(top, 0.2) + 0.2 + 1.4 * r.y, c.z + r.z * 1.3);
+            vel = vec3(0.0, -1.2, 0.0);
+        } else if (shape < 4.5) { // spirals in from the rings
+            float a = r.x * 6.28318, R = 1.0 + 0.9 * r.y;
+            vec2 d = vec2(cos(a), sin(a));
+            pos = vec3(d * R, c.z + (r.z - 0.35) * 1.1);
+            vel = vec3(-d * 0.5 + vec2(-d.y, d.x) * 0.9, 0.0);
+        } else if (shape < 5.5) { // rain that falls slanting through the dome
+            pos = vec3(c.x + (r.x - 0.5) * 5.4 + 0.9, 1.6 + 1.4 * r.y, c.z + (r.z - 0.4) * 2.4);
+            if (r4 < 0.5) pos.xz = vec2(c.x + (r.x - 0.5) * 2.6 * halfW + 0.8, c.z + r.z * 0.9);
+            vel = vec3(-0.5, -1.1, 0.0);
+        } else if (shape < 6.5) { // thrown up around the subject, to come down on it
+            float a = r.x * 6.28318;
+            pos = vec3(c.x + sin(a) * 1.05, floorY + 0.02, c.z + 0.15 + cos(a) * 0.7);
+            vel = vec3(-sin(a) * (0.55 + 0.4 * r.y), 3.3 + 0.8 * r.z, -cos(a) * (0.38 + 0.28 * r.y));
+        } else if (shape < 7.5) { // flakes
+            pos = vec3(c.x + (r.x - 0.5) * 5.6, 1.4 + 1.6 * r.y, c.z + (r.z - 0.4) * 2.6);
+            if (r4 < 0.6) pos = vec3(c.x + (r.x - 0.5) * 2.5 * halfW, top + 0.1 + 1.0 * r.y, c.z + r.z * 0.9);
+            vel = vec3(0.0, -0.4, 0.0);
+        } else if (shape < 8.5) { // embers that rise from the ground around it
+            float a = r.x * 6.28318, rad = 0.2 + 1.3 * r.y;
+            pos = vec3(c.x + sin(a) * rad * 1.3, floorY + 0.02, c.z + 0.1 + cos(a) * rad * 0.7);
+            vel = vec3(0.0, 0.6, 0.0);
+        } else if (shape < 10.5) { // stars that fall towards it from all around
+            float a = r.x * 6.28318, R = 1.3 + 1.5 * r.y;
+            vec2 d = vec2(cos(a), sin(a));
+            pos = vec3(d * R, c.z + (r.z - 0.4) * 1.6);
+            vel = vec3(-d * 0.7 + vec2(-d.y, d.x) * 0.35, 0.0);
+        } else if (shape > 11.5 && shape < 12.5) { // drawn in from the clouds all around
+            float a = r.x * 6.28318, R = 1.4 + 1.2 * r.y;
+            pos = vec3(c.x + sin(a) * R * 1.2, mix(floorY + 0.1, top + 0.6, r.z), c.z + cos(a) * R * 0.7 - 0.3);
+            vel = vec3(cos(a), 0.0, -sin(a)) * 0.5;
+        } else if (shape > 12.5) { // blown at the subject by the loudspeakers
+            float side = r4 < 0.5 ? -1.0 : 1.0, a = r.x * 6.28318, rr = 0.9 * sqrt(r.y);
+            pos = vec3(side * 2.0, 0.22, -1.5) + vec3(cos(a) * rr * 0.9, sin(a) * rr, 0.1);
+            vel = normalize(c - pos) * (0.6 + 0.8 * r.z);
+        } else { // sparks the ball of light throws over the subject
+            float zz = 2.0 * r.x - 1.0, a = r.y * 6.28318, w = sqrt(1.0 - zz * zz);
+            vec3 d = vec3(w * cos(a), abs(w * sin(a)), abs(zz));
+            pos = vec3(0.0, 0.05, -1.2) + d * 0.62;
+            vel = d * (0.5 + 1.4 * r.z) + vec3(0.0, 0.6, 0.5); // spat out, to fall where they will
+            if (r4 < 0.55) { // and a rain of them over the subject
+                pos = vec3(c.x + (r.x + r.y - 1.0) * 1.9 * halfW, max(top, 0.2) + 0.2 + 1.3 * r.z, c.z + r.y * 1.1);
+                vel = vec3(0.0, -1.0, 0.0);
+            }
+        }
+        touch = 0.0;
+    }
+
+    float s = solid(pos);
+    bool on = s < 0.035;
+    vec3 n = facing(pos);
+    vec3 in_ = normalize(c - pos + 1e-4);
+    in_ = mix(-n, in_, 0.75 * smoothstep(0.35, 1.2, s)); // from afar to its middle, near it to the closest part of it
+    vec3 acc = flow(pos * 2.2, time * 0.4) * 0.30;
+    float drag = 1.2;
+    if (shape < 1.5) acc += vec3(in_.x * 1.8, in_.y * 0.9 - 0.25, in_.z * 1.2);
+    else if (shape < 2.5) { acc += vec3(0.0, -0.10, -1.3); drag = 0.8; }
+    else if (shape < 3.5) acc += vec3(0.0, -2.5, curtain ? 0.0 : -0.75);
+    else if (shape < 4.5) acc += in_ * 1.3 + normalize(vec3(-pos.y, pos.x, 1e-4)) * 1.1 * smoothstep(0.05, 0.4, s) + vec3(0.0, -0.25, 0.0);
+    else if (shape < 5.5) acc += vec3(-0.5, -2.3, 0.0);
+    else if (shape < 6.5) { acc += vec3(0.0, -2.6, 0.0); drag = 0.5; }
+    else if (shape < 7.5) { acc += vec3(0.0, -1.3, 0.0) + flow(pos * 1.3, time * 0.3) * 0.5; drag = 1.5; }
+    else if (shape < 8.5) acc += vec3(in_.x * 0.35, 1.15, in_.z * 0.35) + flow(pos * 1.8, time * 0.3) * 0.7;
+    else if (shape < 10.5) acc += in_ * 1.4 + normalize(vec3(-pos.y, pos.x, 1e-4)) * 0.4 * smoothstep(0.05, 0.4, s);
+    else if (shape > 11.5 && shape < 12.5) { acc += in_ * 0.7 + flow(pos * 1.2, time * 0.2) * 0.9; drag = 1.5; }
+    else if (shape > 12.5) acc += in_ * (1.0 + 2.5 * u.h.x);
+    else { acc += vec3(0.0, -1.9, 0.0); drag = 0.7; }
+    if (on) { // it clings a little, and creeps down with small eddies
+        acc = vec3(0.0, shape > 7.5 && shape < 8.5 ? 1.1 : shape > 6.5 && shape < 7.5 ? -0.8 : -1.9, 0.0) + flow(pos * 7.0, time * 0.7) * 1.5 - n * 2.4;
+        drag = 6.5;
+        if (u.d.y > 0.0 && roll(dice) < 0.5) vel += n * u.d.y * (0.8 + 2.4 * roll(dice)); // the beat knocks it off
+    }
+    if (u.d.x > 0.0) vel += normalize(pos - c + vec3(0.0, 0.0, 0.25)) * u.d.x * (0.2 + 0.9 * roll(dice));
+    vel += acc * dt;
+    vel *= exp(-drag * dt);
+    pos += vel * dt;
+
+    s = solid(pos);
+    if (s < 0.012) { // never through it
+        n = facing(pos);
+        pos += n * min(0.012 - s, 0.10);
+        float into = dot(vel, n);
+        if (into < 0.0) vel -= n * into * 1.12;
+    }
+    if (pos.y < floorY) { // splashes, and lies there for a moment
+        pos.y = floorY + 0.004 * hash(seed * 3.0);
+        if (vel.y < -0.5) vel = vec3((roll3(dice) - 0.5) * 1.6) * vec3(1.0, 0.0, 1.0) + vec3(0.0, -vel.y * 0.35 * roll(dice), 0.0);
+        else { vel.y = 0.0; vel.xz *= exp(-2.5 * dt); }
+    }
+    P.p[i].pos = vec4(pos, mix(touch, on ? 1.0 : 0.0, 0.2));
+    P.p[i].vel = vec4(vel, seed);
+}
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (float(i) >= u.e.w) return;
+    if (u.j.w < 1.0 && fract(float(gl_WorkGroupID.x) * 0.61803399) >= u.j.w) return; // only some of them: whole groups, each of which is spread over everything
+    Particle p = P.p[i];
+    float seed = p.vel.w;
+    float time = u.a.x, dt = u.a.y;
+    float m = clamp(u.a.z * 2.0 - seed, 0.0, 1.0);
+    m = m * m * (3.0 - 2.0 * m);
+    vec4 ha, hb; // only between two covers both are looked at
+    float code;
+    if (u.a.z <= 0.0) { ha = hb = H0.h[i].pos; code = codeOf(H0.h[i].col.w); }
+    else if (u.a.z >= 1.0) { ha = hb = H1.h[i].pos; code = codeOf(H1.h[i].col.w); }
+    else { ha = H0.h[i].pos; hb = H1.h[i].pos; code = codeOf(m < 0.5 ? H0.h[i].col.w : H1.h[i].col.w); }
+    vec3 home = mix(ha.xyz, hb.xyz, m);
+    float kind = mix(ha.w, hb.w, step(0.5, m));
+    home.xy *= u.e.x;
+    home.z *= u.e.y;
+
+    vec3 pos = p.pos.xyz, vel = p.vel.xyz;
+    float dust = step(1.5, kind);
+
+    if (dust < 0.5 && code < 4.5 && u.i.x > 0.25 + 0.5 * hash(seed * 43.0) && (code == 1.0 || hash(seed * 61.0) < 0.8 || u.k.w > 0.5)) { // also in atom.vert
+        if (u.k.w > 0.5) { // the artist's mark stands in dust: what is blown past it leaves its shadow in the dust behind it
+            vec3 at = dustAt(seed, u.l.y);
+            P.p[i].pos = vec4(at, 1.0 - inItsLee(at));
+            P.p[i].vel = vec4(0.03 * at.x, 0.16, 0.0, seed);
+            return;
+        }
+        stream(i, seed, pos, vel, p.pos.w);
+        return;
+    }
+    bool threads = code > 4.5 && u.f.x >= 0.02 && u.g.x <= 0.02;
+    if (code > 4.5 && !threads && u.i.x <= 0.3) {
+        // The picture behind, alive: every grain is carried along by a slow stream for a while, comes up and goes out on
+        // the way, and starts again. All of them together keep the picture's colours. A beat is a ring that runs outwards.
+        vec3 r = rand3(seed, 71u);
+        float life = fract(r.x + u.l.y * (0.07 + 0.10 * r.y)), go = life - 0.5;
+        vec2 at = mix(ha.xy, hb.xy, m);
+        float reach = (0.9 + 0.35 * min(u.c.x, 2.0)) * (0.5 + r.z);
+        for (int k = 0; k < 5; ++k) {
+            vec3 f = flow(vec3(at * 0.75, 3.0 + 0.6 * r.z), u.l.y * 0.10);
+            at += (f.xy * vec2(1.0, 0.6) + vec2(0.0, -0.55 * u.d.z)) * go * reach * 0.2;
+        }
+        // The stream has bright veins and dark gaps between them, and the grains lean towards the veins.
+        vec3 q = flow(vec3(at * vec2(0.55, 0.8), 9.0 + 0.5 * r.z), u.l.y * 0.07);
+        float vein = 0.5 + 0.5 * sin(q.x * 2.1 + q.y * 1.4 + at.y * 1.5 + 2.0 * r.z);
+        float fine = 0.5 + 0.5 * sin(q.z * 3.1 + q.x * 4.3 + (at.x + at.y) * 5.0 + r.z);
+        vein = vein * vein * vein * (0.45 + 1.3 * fine * fine);
+        float z = mix(ha.z, hb.z, m) + 1.9 * (r.y * r.y - 0.25); // some nearer, some farther; from the front each stays where it was
+        at *= (4.6 - z) / 6.3 * (1.0 + 0.3 * (u.e.x - 1.0));
+        float far = length(at - 1.3 * u.i.zw * vec2(u.e.x)) + 0.16 * q.z, glow = 0.0, push = 0.0; // from the subject outwards, its edge torn by the stream
+        for (int k = 0; k < 2; ++k) {
+            vec2 beat = k == 0 ? u.m.xy : u.m.zw;
+            float x = (far - 0.25 - 4.6 * beat.x) / (0.20 + 0.30 * beat.x);
+            glow += beat.y * exp(-x * x - 1.5 * beat.x);
+        }
+        push = glow;
+        vec3 to = vec3(at * (1.0 + 0.10 * push / max(far, 0.4)), z + 0.55 * push * (0.4 + r.z) + 0.16 * u.h.x * sin(far * 4.0 - time * 5.0));
+        float a = u.h.w * 0.7, b = -u.i.y * 0.7; // it turns with us, most of the way: its ends stay out of sight
+        to.yz = vec2(to.y * cos(b) - to.z * sin(b), to.y * sin(b) + to.z * cos(b));
+        to.xz = vec2(to.x * cos(a) + to.z * sin(a), to.z * cos(a) - to.x * sin(a));
+        if (u.d.x > 0.0) vel += normalize(vec3(pos.xy, 0.4)) * u.d.x * 0.8 * r.x;
+        vec3 gap = to - pos;
+        if (dot(gap, gap) > 0.5 && life < 0.04) { pos = to; vel = vec3(0.0); }
+        vel += gap * 70.0 * dt;
+        vel *= exp(-13.0 * dt);
+        pos += vel * dt;
+        float up = smoothstep(0.0, 0.22, life) * (1.0 - smoothstep(0.72, 1.0, life));
+        P.p[i].pos = vec4(pos, up * (0.16 + 1.5 * vein * (1.0 + 0.5 * u.h.x) + (0.5 + 2.6 * vein) * glow));
+        P.p[i].vel = vec4(vel, seed);
+        return;
+    }
+    if (code > 4.5 && !threads && u.i.x > 0.3) {
+        // Builds the world: goes to its place there and stays on it, thrown a little by a burst.
+        float shape = max(u.g.y, 1.0);
+        vec3 to, way = vec3(0.0);
+        float broad = 0.0;
+        if (u.k.y > 0.02 && hash(seed * 83.0) < 0.07) { // the artist's mark, small, above the subject; large, where nobody stands (also in paint.comp)
+            float w = u.k.w > 0.5 ? (shape > 25.5 && shape < 26.5 ? min(0.72, 0.28 / max(u.l.x, 0.05)) : shape > 26.5 && shape < 28.5 ? min(0.62, 0.30 / max(u.l.x, 0.05)) : min(1.15, 0.52 / max(u.l.x, 0.05))) : min(0.46, 0.17 / max(u.l.x, 0.05));
+            vec3 mk = markAt(seed * 113.0);
+            to = (u.k.w > 0.5 ? vec3(0.0, shape > 25.5 && shape < 26.5 ? -0.34 : shape > 26.5 && shape < 28.5 ? 0.10 : 0.05, -0.2) : vec3(u.i.z * u.e.x, min(u.j.z * u.e.x + u.h.y + 0.2 + w * u.l.x, 1.02), u.j.x * u.e.y - 0.1)) + vec3(mk.xy * w + sqrt(hash(seed * 91.0)) * 0.006 * w * vec2(cos(seed * 9000.0), sin(seed * 9000.0)), (hash(seed * 7.7) - 0.5) * 0.01);
+        } else if (shape > 31.5) to = arcsAt(i, seed, time, way, broad);
+        else if (shape > 30.5) to = fieldAt(i, seed, time, way, broad);
+        else if (shape > 29.5) to = shellAt(i, seed, time, way, broad);
+        else if (shape > 28.5) to = currentAt(i, seed, time, way, broad);
+        else if (shape > 27.5) to = nodesAt(i, seed, time, way, broad);
+        else if (shape > 26.5) to = ropeAt(i, seed, time, way, broad);
+        else if (shape > 25.5) to = feathersAt(i, seed, time, way, broad);
+        else {
+            to = worldAt(seed, shape, u.g.w, time, u.h.x);
+            if (u.l.z > 0.01) { // what is built melts: everything close together is drawn out the same way, into threads
+                float far = u.l.z * (0.55 + 0.5 * hash(seed * 71.9));
+                for (int k = 0; k < 7; ++k) to += (flow(to * 1.5, time * 0.25) * 0.6 + flow(to * 4.2, time * 0.4) * 0.5) * vec3(1.0, 0.8, 1.0) * far / 7.0;
+                to.y = max(to.y, -0.92);
+            }
+        }
+        if (u.g.x < 0.004 && u.i.x > 0.9) { // nobody sees it
+            P.p[i].pos = vec4(to * 1.25, 0.0);
+            P.p[i].vel = vec4(0.0, 0.0, 0.0, seed);
+            return;
+        }
+        if (shape > 25.5) { // where they are, their axis, how broad they are
+            P.p[i].pos = vec4(to, broad);
+            P.p[i].vel = vec4(way, seed);
+            return;
+        }
+        if (shape > 18.5) { // these know where they are at every moment: no springs that lag behind
+            vec3 gap = to - pos;
+            pos = dot(gap, gap) > 0.6 ? to : mix(pos, to, 1.0 - exp(-45.0 * dt));
+            float s = solid(pos);
+            if (s < 0.015) pos += facing(pos) * min(0.015 - s, 0.12);
+            P.p[i].pos = vec4(pos, 0.0);
+            P.p[i].vel = vec4(shape > 22.5 && shape < 23.5 && u.n.x < 0.995 ? gap * 12.0 : way, seed); // only when they go off is a grain drawn long
+            return;
+        }
+        vec3 gap = to - pos;
+        float k = mix(14.0, 90.0, clamp(u.g.z * 0.6, 0.0, 1.0));
+        if (u.d.x > 0.0) vel += normalize(vec3(pos.xy, 0.3)) * u.d.x * 0.6 * hash(seed * 29.0 + u.a.w);
+        vel += gap * k * dt;
+        vel *= exp(-1.7 * sqrt(k) * dt);
+        pos += vel * dt;
+        if (u.g.z > 1.5 && dot(gap, gap) > 0.8) { pos = to; vel = vec3(0.0); } // it ran out at one end and starts at the other
+        float s = solid(pos);
+        if (s < 0.015) { // the lines, too, go round the subject
+            vec3 n = facing(pos);
+            pos += n * min(0.015 - s, 0.12);
+            vel -= n * min(dot(vel, n), 0.0);
+        }
+        P.p[i].pos = vec4(pos, shape > 8.5 && shape < 9.5 ? markAt(seed * 113.0).z : 0.0); // the mark: is it on its outline
+        P.p[i].vel = vec4(vel, seed);
+        return;
+    }
+    home.y += u.h.y * (1.0 - dust);
+
+    if (threads) {
+        // Beads on a thread: it starts on the outline of the subject and wanders off with the flow.
+        // Another set on every beat, so the threads jump like sparks between electrodes.
+        uint which = uint(hash(seed * 37.7 + 1.0) * u.f.y);
+        vec3 at = vec3(0.0);
+        for (int k = 0; k < 24; ++k) { // looks for a place on the subject's outline
+            uint from = uint(hash(float(which) * 0.0137 + u.f.w * 0.371 + float(k) * 0.077) * (u.e.w - 1.0));
+            vec4 q = u.a.z < 0.5 ? H0.h[from].pos : H1.h[from].pos;
+            float c = codeOf(u.a.z < 0.5 ? H0.h[from].col.w : H1.h[from].col.w);
+            if (c == 2.0 || c == 4.0) at = q.xyz;
+            if (c == 4.0) break;
+        }
+        at.xy *= u.e.x;
+        at.z *= u.e.y;
+        at.y += u.h.y;
+        float own = hash(float(which) * 0.731 + 3.0);
+        float along = hash(seed * 71.3) * u.f.z * (0.25 + 1.5 * own * own * own);
+        for (int k = 0; k < 18; ++k) {
+            vec3 w = flow(at * 5.0 + own * 2.0 + u.f.w, time * 0.8) + 0.8 * flow(at * 14.0 + own * 9.0, time * 1.5);
+            at += w * vec3(1.0, 1.0, 0.8) * along / 18.0;
+        }
+        at += (hash3(seed * 5.0) - 0.5) * 0.006;
+        float s = solid(at); // along the subject, not through it, and not into the ground
+        if (s < 0.01) at += facing(at) * min(0.01 - s, 0.15);
+        at.y = max(at.y, -0.92);
+        home = at;
+        if (u.f.x < 0.55) { pos = at; vel = vec3(0.0); } // takes its place before anyone sees it (atom.vert)
+    }
+
+    // Who is let go: by its own number, or from the top down (sand).
+    float y01 = clamp(home.y * 0.4 + 0.5, 0.0, 1.0);
+    float key = mix(hash(seed * 91.7), (1.0 - y01) * 0.85 + hash(seed * 91.7) * 0.15, u.b.w);
+    float bound = smoothstep(u.b.z - 0.02, u.b.z + 0.02, key + 0.02);
+    bound = mix(bound, 0.15, dust);
+
+    vec3 acc = (home - pos) * u.b.x * bound;
+    vec3 f = flow(pos * u.c.y + seed * 0.3, time * u.c.z);
+    acc += f * u.c.x * (0.35 + 1.65 * (1.0 - bound)) * (0.6 + 0.8 * hash(seed * 7.0));
+    acc += cross(vec3(0.0, 1.0, 0.0), pos) * u.c.w * (1.0 - bound * 0.8);
+    acc -= pos * u.e.z * (1.0 - bound);
+    acc.y -= u.d.z * (1.0 - bound) * (1.0 - dust);
+
+    if (u.d.x > 0.0) { // thrown out from the middle
+        // Only some are thrown, straight out from the middle and faster the farther out they are:
+        // the picture stays readable while it bursts (as a zoom, not as a cloud).
+        float share = clamp(u.d.x * 0.25, 0.3, 0.85);
+        if (hash(seed * 13.0 + u.a.w) < share) {
+            vec3 r = hash3(seed * 311.0 + u.a.w) - 0.5;
+            vec3 dir = normalize(vec3(pos.xy, 0.25) + r * 0.3);
+            float reach = 0.45 + 0.7 * length(pos.xy);
+            vel += dir * u.d.x * reach * (0.5 + 1.1 * hash(seed * 29.0 + u.a.w)) * (1.0 - 0.7 * dust);
+        }
+    }
+    if (u.d.y > 0.0) { // a beat: towards the viewer, the near parts more
+        float amt = u.d.y * (0.4 + hash(seed * 5.0 + u.a.w)) * (0.5 + smoothstep(-0.5, 0.5, home.z));
+        vel += vec3(pos.xy * 0.25, 1.0) * amt * (1.0 - dust);
+    }
+
+    vel += acc * dt;
+    vel *= exp(-u.b.y * dt);
+    float sp = length(vel);
+    if (sp > 14.0) vel *= 14.0 / sp;
+    pos += vel * dt;
+    float snap = threads ? u.f.x * u.f.x * step(100.0, u.b.x) : 0.0; // threads jump, they do not fly there
+    pos = mix(pos, home, snap * 0.7);
+    vel *= 1.0 - snap;
+
+    float fl = u.d.w + 0.03 * hash(seed * 3.0);
+    if (u.d.z > 0.0 && bound < 0.5 && pos.y < fl && dust < 0.5) { // lands and slides a little
+        pos.y = fl;
+        vel.y = abs(vel.y) * 0.15;
+        vel.xz *= exp(-6.0 * dt);
+    }
+
+    float freeNow = clamp(max(max(1.0 - bound, length(home - pos) * 0.8), length(vel) * 0.3), 0.0, 1.0);
+    p.pos = vec4(pos, mix(p.pos.w, freeNow, 0.2));
+    p.vel = vec4(vel, seed);
+    P.p[i] = p;
+}

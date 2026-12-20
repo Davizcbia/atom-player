@@ -1,0 +1,233 @@
+#include <vector>
+#include "Ear.h"
+#include <windows.h>
+#include <audioclient.h>
+#include <audioclientactivationparams.h>
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
+#include <tlhelp32.h>
+#include <wrl.h>
+#include <algorithm>
+#include <cmath>
+using namespace Microsoft::WRL;
+
+namespace {
+constexpr int kRate = 48000;
+
+std::wstring programName(DWORD pid)
+{
+    std::wstring name;
+    if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[1024];
+        DWORD n = 1024;
+        if (QueryFullProcessImageNameW(h, 0, path, &n)) { name = path; name = name.substr(name.find_last_of(L'\\') + 1); }
+        CloseHandle(h);
+    }
+    return name;
+}
+
+// AM Player plays some songs through Apple's web page: then what sounds is a helper of the browser that runs inside it.
+bool ofAmPlayer(DWORD pid)
+{
+    const HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    struct One { DWORD me, from; std::wstring name; };
+    std::vector<One> all;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    for (BOOL ok = Process32FirstW(h, &e); ok; ok = Process32NextW(h, &e)) all.push_back({e.th32ProcessID, e.th32ParentProcessID, e.szExeFile});
+    CloseHandle(h);
+    for (int up = 0; up < 6; ++up) {
+        const auto me = std::find_if(all.begin(), all.end(), [&](const One& o) { return o.me == pid; });
+        if (me == all.end()) return false;
+        if (!_wcsicmp(me->name.c_str(), L"AMPlayer.exe")) return true;
+        if (me->from == pid) return false;
+        pid = me->from;
+    }
+    return false;
+}
+
+struct Done : RuntimeClass<RuntimeClassFlags<ClassicCom>, FtmBase, IActivateAudioInterfaceCompletionHandler> {
+    HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ~Done() override { CloseHandle(event); }
+    STDMETHOD(ActivateCompleted)(IActivateAudioInterfaceAsyncOperation*) override { SetEvent(event); return S_OK; }
+};
+}
+
+std::vector<Sounding> soundingPrograms(bool musicOnly)
+{
+    std::vector<Sounding> out;
+    static const std::wstring test = [] { wchar_t b[128] = L""; GetEnvironmentVariableW(L"ATOM_EAR", b, 128); return std::wstring(b); }();
+    ComPtr<IMMDeviceEnumerator> all;
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioSessionManager2> manager;
+    ComPtr<IAudioSessionEnumerator> list;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&all)))
+        || FAILED(all->GetDefaultAudioEndpoint(eRender, eConsole, &device))
+        || FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, &manager)) || FAILED(manager->GetSessionEnumerator(&list)))
+        return out;
+    int n = 0;
+    list->GetCount(&n);
+    for (int i = 0; i < n; ++i) {
+        ComPtr<IAudioSessionControl> c;
+        ComPtr<IAudioSessionControl2> c2;
+        ComPtr<ISimpleAudioVolume> v;
+        if (FAILED(list->GetSession(i, &c)) || FAILED(c.As(&c2)) || FAILED(c.As(&v))) continue;
+        Sounding s{};
+        DWORD pid = 0;
+        c2->GetProcessId(&pid);
+        s.pid = pid;
+        s.name = programName(pid);
+        AudioSessionState state = AudioSessionStateInactive;
+        c->GetState(&state);
+        s.active = state == AudioSessionStateActive;
+        v->GetMasterVolume(&s.volume);
+        std::wstring low = s.name;
+        for (wchar_t& ch : low) ch = towlower(ch);
+        const bool music = low == L"applemusic.exe" || low == L"amplibraryagent.exe" || low == L"amplayer.exe"
+            || (low == L"msedgewebview2.exe" && ofAmPlayer(pid)) || (!test.empty() && low == test); // ATOM_EAR: one more program, for tests
+        if (music || !musicOnly) out.push_back(s);
+    }
+    return out;
+}
+
+void Ear::start()
+{
+    if (thread_.joinable()) return;
+    quit_ = false;
+    thread_ = std::thread([this] { run(); });
+}
+
+void Ear::stop()
+{
+    quit_ = true;
+    if (thread_.joinable()) thread_.join();
+    say(QStringLiteral("off"));
+}
+
+void Ear::say(const QString& s) { std::scoped_lock hold(lock_); state_ = s; }
+QString Ear::state() { std::scoped_lock hold(lock_); return state_; }
+
+Features Ear::take()
+{
+    std::scoped_lock hold(lock_);
+    const Features f = now_;
+    now_.hit = now_.kick = now_.snare = 0;
+    now_.onBeat = false;
+    return f;
+}
+
+void Ear::run()
+{
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    while (!quit_) {
+        unsigned long pid = 0;
+        for (const Sounding& s : soundingPrograms(true)) if (s.active) pid = s.pid;
+        if (pid) listen(pid);
+        else say(QStringLiteral("no music program is sounding"));
+        { std::scoped_lock hold(lock_); now_ = {}; now_.level = 0; }
+        for (int i = 0; i < 10 && !quit_; ++i) Sleep(50);
+    }
+    CoUninitialize();
+}
+
+bool Ear::listen(unsigned long pid)
+{
+    AUDIOCLIENT_ACTIVATION_PARAMS what{};
+    what.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    what.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+    what.ProcessLoopbackParams.TargetProcessId = pid;
+    PROPVARIANT v{};
+    v.vt = VT_BLOB;
+    v.blob.cbSize = sizeof what;
+    v.blob.pBlobData = reinterpret_cast<BYTE*>(&what);
+    auto done = Make<Done>();
+    ComPtr<IActivateAudioInterfaceAsyncOperation> op;
+    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &v, done.Get(), &op);
+    if (SUCCEEDED(hr) && WaitForSingleObject(done->event, 4000) != WAIT_OBJECT_0) hr = E_FAIL;
+    ComPtr<IUnknown> got;
+    HRESULT inner = E_FAIL;
+    if (SUCCEEDED(hr)) hr = op->GetActivateResult(&inner, &got);
+    ComPtr<IAudioClient> client;
+    if (SUCCEEDED(hr)) hr = FAILED(inner) ? inner : got.As(&client);
+    WAVEFORMATEX f{WAVE_FORMAT_IEEE_FLOAT, 2, kRate, kRate * 8, 8, 32, 0};
+    if (SUCCEEDED(hr)) hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2000000, 0, &f, nullptr);
+    ComPtr<IAudioCaptureClient> taker;
+    if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&taker));
+    if (SUCCEEDED(hr)) hr = client->Start();
+    if (FAILED(hr)) { say(QStringLiteral("refused %1").arg(quint32(hr), 8, 16)); return false; }
+    say(QStringLiteral("listening to %1").arg(QString::fromStdWString(programName(pid))));
+    l1_ = l2_ = m1_ = m2_ = h1_ = sL_ = sM_ = sH_ = sA_ = long_ = pL_ = pM_ = pH_ = pA_ = dL_ = dA_ = 0;
+    filled_ = 0;
+    beats_.reset();
+    std::vector<float> mono;
+    int turns = 0;
+    while (!quit_) {
+        Sleep(5);
+        UINT32 next = 0;
+        while (SUCCEEDED(hr = taker->GetNextPacketSize(&next)) && next) {
+            BYTE* data = nullptr;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            if (FAILED(hr = taker->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
+            mono.assign(frames, 0.f);
+            if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && data) {
+                const float* s = reinterpret_cast<const float*>(data);
+                for (UINT32 i = 0; i < frames; ++i) mono[i] = (s[i * 2] + s[i * 2 + 1]) * 0.5f;
+            }
+            taker->ReleaseBuffer(frames);
+            feed(mono.data(), int(frames)); // the samples end here
+        }
+        if (FAILED(hr)) break;
+        if (++turns % 300 == 0) { // still the one that sounds?
+            bool here = false, other = false;
+            for (const Sounding& s : soundingPrograms(true)) (s.pid == pid ? here : other) |= s.active;
+            if (!here && other) break;
+        }
+    }
+    client->Stop();
+    return true;
+}
+
+void Ear::feed(const float* mono, int frames)
+{
+    static const float aL = 1 - std::exp(-6.2831853f * 150 / kRate), aM = 1 - std::exp(-6.2831853f * 2500 / kRate), aH = 1 - std::exp(-6.2831853f * 5000 / kRate);
+    beats_.feed(mono, frames);
+    for (int i = 0; i < frames; ++i) {
+        const float x = mono[i];
+        l1_ += aL * (x - l1_); l2_ += aL * (l1_ - l2_);
+        m1_ += aM * (x - m1_); m2_ += aM * (m1_ - m2_);
+        h1_ += aH * (x - h1_);
+        const float mid = m2_ - l2_, high = x - h1_;
+        sL_ += l2_ * l2_; sM_ += mid * mid; sH_ += high * high; sA_ += x * x;
+        if (++filled_ >= kRate / 100) {
+            const float n = float(filled_);
+            hop(std::sqrt(sL_ / n), std::sqrt(sM_ / n), std::sqrt(sH_ / n), std::sqrt(sA_ / n));
+            sL_ = sM_ = sH_ = sA_ = 0;
+            filled_ = 0;
+        }
+    }
+}
+
+// A hundredth of a second. Everything is measured against the loudest of the last while, so the
+// volume the music is played at makes no difference. The drums and the beat are found by Beats.
+void Ear::hop(float low, float mid, float high, float all)
+{
+    auto against = [](float v, float& peak) { peak = std::max({v, peak * 0.9996f, 1e-7f}); return std::min(1.f, v / peak); }; // about 25 s
+    const float b = against(low, pL_), m = against(mid, pM_), h = against(high, pH_), a = against(long_ += (all - long_) * 0.09f, pA_); // loudness as felt, not the peaks of each stroke
+    dL_ += (low * low - dL_) * 0.002f; // about 5 s
+    dA_ += (all * all - dA_) * 0.002f;
+    const Beats::Out o = beats_.take();
+    std::scoped_lock hold(lock_);
+    now_.deep = dA_ > 1e-12f ? std::min(1.f, std::sqrt(dL_ / dA_)) : 0.5f;
+    auto follow = [](float& v, float to) { v += (to - v) * (to > v ? 0.5f : 0.1f); };
+    follow(now_.bass, b); follow(now_.mid, m); follow(now_.high, h); follow(now_.loud, a);
+    now_.hit = std::max(now_.hit, o.hit);
+    now_.kick = std::max(now_.kick, o.kick);
+    now_.snare = std::max(now_.snare, o.snare);
+    now_.onBeat |= o.onBeat;
+    now_.bpm = o.bpm;
+    now_.sure = o.sure;
+    now_.four = o.four;
+    now_.level = long_;
+}

@@ -1,0 +1,13 @@
+# Third-party components
+
+Atom Player is MIT-licensed (see LICENSE). The release package also contains:
+
+| Component | License | Source |
+|---|---|---|
+| Qt 6 (Core, Gui, Network, Svg and plugins) | LGPL-3.0 (dynamically linked) | https://www.qt.io/ · source: https://download.qt.io/official_releases/qt/ |
+| ONNX Runtime 1.32.0 | MIT | https://github.com/microsoft/onnxruntime |
+| Depth Anything V2 Small (ONNX export by onnx-community) | Apache-2.0 | https://huggingface.co/onnx-community/depth-anything-v2-small · https://github.com/DepthAnything/Depth-Anything-V2 |
+| Microsoft Visual C++ Redistributable | Microsoft software license | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
+
+The Qt libraries are used unmodified and can be replaced by the user with other builds of the same version (they are separate DLL files next to `AtomPlayer.exe`).
+The full license texts are in the `licenses` folder of the release package.

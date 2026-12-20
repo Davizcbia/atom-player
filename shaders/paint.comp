@@ -1,0 +1,599 @@
+#version 440
+// What every particle looks like right now: where on the screen, how large, which way it is drawn long, its light.
+// Once for each particle, and only those that can be seen are passed on to be drawn (atom.vert turns them into
+// dots). What hides the things behind the subject is listed the same way (mask.vert).
+layout(local_size_x = 256) in;
+struct Particle { vec4 pos; vec4 vel; };
+struct Home { vec4 pos; vec4 col; };
+layout(std430, binding = 0) readonly buffer PBuf { Particle p[]; } P;
+layout(std430, binding = 1) readonly buffer H0Buf { Home h[]; } H0;
+layout(std430, binding = 2) readonly buffer H1Buf { Home h[]; } H1;
+struct Dot { vec4 at; uvec4 look; }; // place on the screen and half its length; its half width with a spare, its direction, its colour (halves)
+layout(std430, binding = 4) buffer DBuf { Dot d[]; } D;
+layout(std430, binding = 5) buffer MBuf { vec4 d[]; } M;
+layout(std430, binding = 6) buffer NBuf { uint n[]; } N; // two draw commands: vertices, how many, first vertex, first one
+layout(std140, binding = 3) uniform U {
+    mat4 view;
+    mat4 proj;
+    vec4 screen; // width, height, dot size in pixels, gain
+    vec4 look;   // exposure, shutter seconds, focus distance, aperture
+    vec4 tint;   // colour, amount
+    vec4 hot;    // colour of fast particles, amount
+    vec4 misc;   // mix towards col1, time, twinkle, fog
+    vec4 more;   // crush the dark parts, sparks, dimming of free particles, floor (y)
+    vec4 extra;  // how uneven loose sparks are, glow of what has landed, white flash of the colour, equal brightness for all
+    vec4 world;  // amount, which shape, strands, threads
+    vec4 pal0;   // three colours of the cover; pal0.w: how much the light models the body
+    vec4 pal1;
+    vec4 pal2;
+    vec4 sun;    // where the light comes from; sun.w: how large the cover is
+    vec4 own;    // the subject alone, unseen (0: the whole picture), lift, depth, a number that changes with every strong beat
+    vec4 logo;   // the artist's mark: is there one, the small one, how far the large one has come apart, the subject is not there
+    vec4 own2;   // how many particles, how much of the mark is dark but for strokes that run along it, how much dust there is around it, how many beats have gone by
+    vec4 ball[6];  // balls of light in the dust: where, how large
+    vec4 ballC[6]; // their colours
+    vec4 twins;    // the two galaxies: open, rolled over, lit, white
+    vec4 few;      // how many of all particles there are
+} u;
+
+const float FAINT = 0.04; // 0.025 until round 27: nobody sees the difference, a twentieth less to do
+const float BODY = 1.5;
+
+float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+
+// 33:23 of the show: white filaments burst out of one point, and what is left of them closes to a small ring, which then grows.
+float holeSize(float age) { return mix(0.16, 1.0, 1.0 - pow(1.0 - clamp((age - 0.7) / 2.8, 0.0, 1.0), 2.6)); }
+float holeBorn(float age) { return 1.0 - smoothstep(0.35, 1.15, age); } // 1: all of it is still flying about
+
+// What the balls of light give a thing at this place. Their edge is sharp.
+vec3 lamps(vec3 at)
+{
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 6; ++k) {
+        float R = u.ball[k].w;
+        if (R > 0.01) sum += u.ballC[k].rgb * (1.0 - smoothstep(R * 0.94, R, distance(at, u.ball[k].xyz)));
+    }
+    return sum;
+}
+
+// As in sim.comp.
+vec3 rand3(float seed, uint k)
+{
+    uint d = floatBitsToUint(seed) + k * 0x9E3779B9u;
+    vec3 o;
+    for (int n = 0; n < 3; ++n) {
+        d = d * 747796405u + 2891336453u;
+        uint w = ((d >> ((d >> 28u) + 4u)) ^ d) * 277803737u;
+        o[n] = float((w ^ (w >> 22u)) >> 8u) / 16777216.0;
+    }
+    return o;
+}
+
+// The first of the three numbers sim.comp's rand3(seed, 23) gives.
+float rand1(float seed)
+{
+    uint d = (floatBitsToUint(seed) + 23u * 0x9E3779B9u) * 747796405u + 2891336453u;
+    uint w = ((d >> ((d >> 28u) + 4u)) ^ d) * 277803737u;
+    return float((w ^ (w >> 22u)) >> 8u) / 16777216.0;
+}
+
+// Something that gives no light but stands before it (light.frag's). size: half of it, in the units of the place.
+void shade(vec3 at, float size)
+{
+    vec4 vp = u.view * vec4(at, 1.0);
+    float px = u.screen.y * u.proj[1][1] * 0.5 / max(-vp.z, 0.05) * size;
+    vp.z -= 0.05;
+    vec4 clip = u.proj * vp;
+    if (clip.w < 0.3 || any(greaterThan(abs(clip.xy), vec2(clip.w * 1.05)))) return;
+    uint n = atomicAdd(N.n[5], 1u);
+    M.d[n] = vec4(clip.xy / clip.w, clip.z / clip.w, max(px, 0.8) / sqrt(u.few.x));
+}
+
+void paint(vec4 ipos, vec4 ivel, vec4 col0, vec4 col1, vec3 home)
+{
+    float seed = ivel.w;
+    float m = clamp(u.misc.x * 2.0 - seed, 0.0, 1.0);
+    m = m * m * (3.0 - 2.0 * m);
+    vec3 col = mix(col0.rgb, col1.rgb, m);
+    float told = m < 0.5 ? col0.w : col1.w;
+    float code = floor(told / 1024.0); // see Cover.h
+    // Lines of one strand have one colour, taken from the cover: mostly the first, some the others.
+    float strand = floor(hash(seed * 37.7 + 1.0) * (u.world.x > 0.02 ? u.world.z : 480.0));
+    float lot = hash(strand * 2.17 + 5.0);
+    vec3 paint = lot < 0.56 ? u.pal0.rgb : lot < 0.86 ? u.pal1.rgb : u.pal2.rgb;
+    float visible = 1.0, big = 1.0, uneven = 0.75, light = 0.0, tint = 0.0;
+    if (code > 4.5 && u.world.y > 26.5 && u.own.x > 0.3) { // what sim.comp told (told())
+        float n = floor(ipos.w);
+        tint = floor(n / 256.0);
+        light = mod(n, 256.0) / 255.0;
+        light *= light * 6.0;
+        ipos.w = fract(ipos.w) / 0.98;
+        if (tint > 4.5) { // a dark flake of the ball: the light behind it does not come through
+            if (light > 0.0) shade(ipos.xyz, length(ivel.xyz));
+            tint = 0.0;
+        }
+        if (light <= 0.0 && !(u.logo.y > 0.02 && hash(seed * 83.0) < 0.07)) return;
+    }
+    vec3 behind = vec3(0.0);
+    if (code > 4.5) {
+        float shape = u.world.y, role = hash(seed * 19.1), beat = mod(u.own.w, 1000.0), sweep = floor(u.own.w / 1000.0); // sweep: another number with every beat
+        float strong = 0.12 + 1.5 * pow(hash(strand * 3.31 + 1.0), 2.5);
+        if (shape > 1.5 && shape < 2.5) { // an arch is drawn evenly, in white; the place is lit one side at a time, another with every beat
+            float lit = smoothstep(-0.5, 0.5, ipos.x * (mod(sweep, 2.0) < 0.5 ? 1.0 : -1.0));
+            float pick = hash(sweep * 0.37 + 2.0);
+            vec3 light = pick < 0.5 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : u.pal2.rgb;
+            if (role < 0.40) { paint = mix(vec3(0.6), mix(light, vec3(1.0), 0.35), lit); strong = mix(0.10, 0.95, lit); uneven = 0.15; big = 1.25; }
+            else { paint = mix(mix(paint, vec3(1.0), 0.7), light, 0.5 * lit); strong = role > 0.78 && role < 0.86 ? 0.22 + 0.2 * lit : 0.55 + 0.4 * lit; }
+        }
+        if (shape > 3.5 && shape < 4.5) strong = 0.6;
+        // Few of them are real sparks, and the bass makes the whole place light up.
+        if (shape < 4.5) strong *= 1.0 + 9.0 * step(0.985, hash(seed * 133.0));
+        behind = col * (1.0 - smoothstep(0.05, 0.45, u.own.x)); // the cover's own background
+        visible = smoothstep(-8.2, -5.5, ipos.z) * (1.0 - smoothstep(2.4, 3.4, ipos.z));
+        if (shape < 1.5) { // brightest near the subject, thinning out towards the ends of the lines
+            float own2 = hash(strand * 1.37 + 8.0);
+            float f = fract(hash(seed * 71.3) + u.misc.y * (0.012 + 0.02 * own2));
+            visible *= (1.15 - 0.8 * smoothstep(0.2, 2.6, abs(ipos.x))) * smoothstep(0.0, 0.16, 0.5 - abs(f - 0.5));
+        }
+        if (shape > 2.5 && shape < 3.5) visible *= 0.55 - 0.3 * smoothstep(0.2, 1.3, ipos.y); // the strings fade upwards
+        if (shape > 4.5 && shape < 5.5) { // a dome: with every beat the colours change places
+            float pick = hash(strand * 2.17 + 5.0 + beat * 0.618);
+            paint = pick < 0.5 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : u.pal2.rgb;
+            strong = 0.36 * (hash(floor(strand / 5.0) * 1.9 + sweep * 0.37) > 0.45 ? 1.5 : 0.4); // some ribs lit, others with every beat
+            uneven = 0.4;
+            if (role > 0.86) { // motes
+                pick = hash(seed * 211.0 + beat * 0.37);
+                paint = pick < 0.4 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : u.pal2.rgb;
+                strong = 7.0 * step(hash(seed * 59.0), 0.2) * (0.3 + hash(seed * 5.5));
+                big = 2.4;
+                uneven = 0.0;
+            }
+        }
+        if (shape > 5.5 && shape < 6.5) { // a fountain: white-hot at the foot
+            strong = 0.4 + 0.9 * pow(hash(strand * 3.31 + 1.0), 2.0);
+            visible *= mix(1.6, 0.45, smoothstep(-0.9, 0.9, ipos.y));
+            paint = mix(paint, vec3(1.0), 0.5 * (1.0 - smoothstep(-0.92, -0.5, ipos.y)));
+            uneven = 0.5;
+        }
+        if (shape > 6.5 && shape < 7.5) { // flakes: they turn as they sink, and flash when they face us
+            float pick = hash(seed * 211.0);
+            paint = pick < 0.3 ? u.pal0.rgb : pick < 0.55 ? u.pal1.rgb : pick < 0.8 ? u.pal2.rgb : vec3(1.0);
+            strong = 5.0 * step(hash(seed * 59.0), 0.07) * (0.2 + 2.6 * pow(0.5 + 0.5 * sin(u.misc.y * (1.5 + 4.0 * hash(seed * 9.1)) + seed * 90.0), 6.0));
+            big = 2.6;
+            uneven = 0.0;
+            if (hash(seed * 77.0) > 0.993) { big = 7.0; strong *= 1.6; }
+        }
+        if (shape > 7.5 && shape < 8.5) { // smoke: each plume its own colour, some lit and some not, changing with the beat
+            float src = mod(strand, 7.0), pick = hash(src * 1.7 + beat * 0.37);
+            paint = pick < 0.45 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : u.pal2.rgb;
+            strong = 0.22 * (hash(src * 3.1 + beat * 0.77) > 0.4 ? 1.0 : 0.10);
+            visible *= 1.0 - 0.85 * smoothstep(0.5, 2.0, ipos.y);
+            uneven = 0.5;
+        }
+        if (shape > 9.5 && shape < 10.5) { // stars: most of them small, a few near ones large and soft
+            float pick = hash(seed * 211.0);
+            paint = pick < 0.5 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : mix(u.pal2.rgb, vec3(1.0), 0.5);
+            strong = 0.9 * (0.15 + 3.0 * pow(hash(seed * 5.5), 4.0));
+            visible *= smoothstep(-4.6, -3.2, ipos.z) * (1.0 - smoothstep(1.3, 2.0, ipos.z));
+            big = 1.6;
+            uneven = 0.0;
+            if (hash(seed * 77.0) > 0.99) { big = 6.0; strong = 3.0; }
+        }
+        if (shape > 11.5 && shape < 12.5) { // clouds: most of them faint, a few sheets bright; brightest where they start
+            float pick = hash(strand * 2.17 + 5.0 + floor(beat * 0.5) * 0.618);
+            paint = pick < 0.5 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : mix(u.pal2.rgb, vec3(1.0), 0.3);
+            strong = 0.16 * (0.10 + 1.5 * pow(hash(strand * 3.31 + 1.0), 3.0)) * (hash(strand * 1.3 + sweep * 0.37) > 0.3 ? 1.0 : 0.3);
+            visible *= 1.25 - 0.95 * hash(seed * 71.3);
+            uneven = 0.6;
+        }
+        if (shape > 13.5 && shape < 14.5) { // dust with balls of light in it
+            paint = mix(u.pal1.rgb, u.pal0.rgb, 0.35 + 0.3 * sin(ipos.x * 0.9 + 1.0)) * 0.16 * exp(-0.22 * dot(ipos.xy, ipos.xy)) + lamps(ipos.xyz);
+            strong = (0.12 + 1.9 * pow(hash(seed * 133.0), 4.0)) * 4.2;
+            big = 1.15;
+            uneven = 0.0;
+        }
+        if (shape > 14.5 && shape < 15.5) { // an eye: light goes round its wall, the splinters in the opening are white
+            float a = atan(ipos.y, ipos.x), rad = length(ipos.xy);
+            float lit = 0.5 + 0.5 * sin(a + sweep * 2.4);
+            paint = mix(u.pal0.rgb, u.pal1.rgb, smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(a * 2.0 + beat * 1.7 + rad)));
+            paint = mix(paint, vec3(1.0), 0.25 * lit);
+            strong = 2.4 * (0.10 + 0.55 * lit * lit) * (0.5 + 0.9 * smoothstep(1.0, 2.4, rad)) * (0.3 + 1.9 * pow(hash(seed * 133.0), 3.0));
+            big = 1.2;
+            uneven = 0.0;
+            if (role > 0.975) {
+                float one = hash(floor(rand1(seed) * 46.0) * 4.3);
+                paint = mix(u.pal2.rgb, vec3(1.0), 0.75);
+                strong = 1.6 * (hash(one * 9.0 + sweep * 0.37) > 0.35 ? 1.0 : 0.12);
+                big = 1.3 + 2.2 * one;
+            }
+        }
+        if (shape > 15.5 && shape < 16.5) { // open land: dark valleys, light on the heights, one side at a time
+            float high = clamp((ipos.y + 0.92) / 1.25, 0.0, 1.0);
+            float lit = smoothstep(-1.6, 1.6, ipos.x * (mod(beat, 2.0) < 0.5 ? 1.0 : -1.0));
+            paint = mix(mix(u.pal1.rgb, u.pal0.rgb, smoothstep(0.0, 0.45, high)), mix(u.pal2.rgb, vec3(1.0), 0.6), smoothstep(0.35, 0.9, high));
+            strong = (0.10 + 1.5 * high * high + 0.10 * lit) * (0.45 + 0.75 * lit);
+            visible *= smoothstep(-7.0, -4.5, ipos.z) * (1.0 - smoothstep(1.2, 2.1, ipos.z));
+            uneven = 0.35;
+            if (role > 0.94) { paint = vec3(0.9); strong = 1.1 * pow(hash(seed * 5.5), 5.0); visible = 1.0; uneven = 0.0; }
+        }
+        if (shape > 18.5 && shape < 24.5) { // see sim.comp: what everything is there
+            vec3 r = rand3(seed, 23u), r2 = rand3(seed, 29u);
+            float run = u.own2.w, pulse = sin(3.14159 * fract(run)); // up and down again with every beat
+            visible = 1.0;
+            uneven = 0.2;
+            if (shape < 19.5) { // the speed of light
+                if (role < 0.05) { paint = mix(u.pal0.rgb, vec3(1.0), 0.8); strong = 1.6 * (1.0 - r.y); big = 2.0; }
+                else {
+                    float one = floor(r.x * 260.0), pick = hash(one * 2.17 + floor(beat * 0.5) * 0.618);
+                    bool thin = hash(one * 1.9) > 0.78;
+                    paint = pick < 0.45 ? u.pal0.rgb : pick < 0.75 ? u.pal1.rgb : mix(u.pal0.rgb, vec3(1.0), 0.75);
+                    if (thin) paint = mix(paint, vec3(1.0), 0.7);
+                    float edge = 1.0 - abs(r.z + r2.x - 1.0);
+                    float wide = u.twins.x; // the broad ribbons are light.frag's; here only the grain in them, and the thin lines
+                    strong = (thin ? mix(3.2, 1.2, wide) : 1.0 * edge * edge * (0.4 + hash(one * 3.31)) * mix(2.0, 1.0, wide)) * (1.0 - 0.75 * r.y);
+                    visible = smoothstep(-13.0, -10.0, ipos.z) * (1.0 - smoothstep(2.2, 3.4, ipos.z));
+                    big = thin ? 1.0 : mix(1.0, 1.6, wide);
+                }
+            } else if (shape < 20.5) { // the tunnel: all of it one colour, another with every beat
+                // The colour that runs through it is light.frag's (tunnel): here the fine lines in it take the same one.
+                float at = u.twins.x, k = floor(at + 0.5), x = at - k + 0.5, rho = length(ipos.xy - vec2(0.0, 0.03)) / max(4.6 - ipos.z, 0.1);
+                float now = 1.0 - smoothstep(0.82, 1.06, rho * u.proj[1][1] / (0.060 * exp(5.83 * x - 1.74 * x * x)));
+                float c = k - (now > 0.5 ? 0.0 : 1.0);
+                vec3 wall = mod(c, 2.0) < 0.5 ? mix(u.pal0.rgb, vec3(1.0), 0.4) : mod(c, 4.0) < 2.0 ? u.pal1.rgb : u.pal2.rgb;
+                if (role < 0.07) { paint = wall; strong = 0.25; big = 1.2; }
+                else {
+                    bool white = role < 0.15;
+                    float j = white ? floor(r.x * 3.0) * 13.3 + 2.0 : floor(r.x * 40.0), a = mod(j - run * 2.0 - u.misc.y * 0.15, 40.0);
+                    float band = hash(floor(j / 2.0) * 1.7 + 3.0), arc = 0.5 + 0.5 * sin(r.z * 6.28318 * (1.0 + floor(hash(j * 3.1) * 3.0)) + j * 2.3 + u.misc.y * 0.6);
+                    paint = white ? vec3(0.85) : mix(wall, vec3(1.0), 0.10 * band * arc);
+                    strong = white ? 1.4 : 0.45 * (0.15 + 1.4 * band) * (0.25 + 1.2 * arc) * (0.4 + now);
+                    big = white ? 1.0 : 1.2;
+                    visible = smoothstep(0.0, 3.0, a) * (1.0 - smoothstep(35.0, 40.0, a));
+                    uneven = white ? 0.0 : 0.3;
+                }
+            } else if (shape < 22.5) { // a black hole: the side of its bands that comes towards us is brighter
+                vec3 O = vec3(0.0, 0.12, -0.3);
+                float side = 0.62 - 0.38 * clamp(ipos.x / 1.6, -1.0, 1.0);
+                if (role < 0.06) { paint = mix(u.pal0.rgb, vec3(1.0), 0.85); strong = 0.5; }
+                else if (role < 0.93) {
+                    float line = floor(pow(r.y, 1.2) * 10.0), edge = 1.0 - abs(r.z + r2.x - 1.0);
+                    paint = mix(vec3(1.0), u.pal0.rgb, 0.25 + 0.05 * line);
+                    strong = 0.9 * side * edge * (0.5 + 0.8 * hash(line * 3.7 + 1.0)) * (1.0 - 0.05 * line);
+                } else { paint = mix(u.pal1.rgb, u.pal0.rgb, hash(seed * 211.0)); strong = 1.2 * pow(hash(seed * 133.0), 3.0); big = 1.2; }
+                // Nothing shines out of it, and what is behind it cannot be seen: from wherever we look.
+                vec3 eye = -(transpose(mat3(u.view)) * u.view[3].xyz), dir = normalize(ipos.xyz - eye);
+                float t = dot(O - eye, dir), size = holeSize(u.twins.x);
+                if (distance(ipos.xyz, eye) > t) visible = smoothstep(0.63, 0.67, length(eye + dir * t - O) / size);
+                float born = holeBorn(u.twins.x);
+                visible = mix(visible, 1.0, born);
+                strong *= 1.0 + 3.5 * born;
+                strong *= mix(0.35, 1.0, smoothstep(0.2, 0.9, size));
+            } else if (shape < 23.5) { // two galaxies: white when they go off, then the cover's colour, their cores white-hot
+                bool second = r.x > 0.52;
+                vec3 q = rand3(seed, 31u);
+                float open = u.twins.x, lit = u.twins.z, rest = 0.0; // rest: what is left of it between the beats
+                vec3 mine = u.pal0.rgb / max(max(u.pal0.r, max(u.pal0.g, u.pal0.b)), 0.2);
+                mine = mix(vec3(dot(mine, vec3(0.33))), mine, 1.25); // a little fuller than on the cover: so much light washes it out
+                if (role < 0.07) { paint = mix(mine, vec3(1.0), 0.8 * (1.0 - smoothstep(0.25, 0.8, r.y))); strong = 1.7 * (1.0 - 0.8 * r.y); big = 2.4; }
+                else if (role < 0.14) {
+                    float s = fract(r.y + u.misc.y * 0.035);
+                    paint = mix(mine, vec3(1.0), 0.45);
+                    strong = 2.2 * pow(sin(3.14159 * s), 1.5) * (0.5 + 0.7 * hash(floor(s * 23.0) + 3.0));
+                    big = 1.5;
+                } else if (role < 0.23) {
+                    float a = r.z * 6.28318;
+                    paint = mine;
+                    strong = 2.6 * (1.0 - r.y) * (0.6 + 0.4 * sin(a + (second ? 2.4 : 0.6))) * open;
+                    big = 17.0;
+                } else if (role > 0.985) { paint = mine; strong = 0.16 * open * (0.4 + 0.8 * u.twins.y); big = 34.0; rest = 0.3; }
+                else {
+                    float one = floor(r.y * 430.0) + (second ? 1000.0 : 0.0);
+                    vec3 h = rand3(one + 1.0, 71u), h2 = rand3(one + 1.0, 73u);
+                    float at = 0.24 + 0.80 * pow(h.x, 0.85);
+                    float grain = pow(hash(seed * 133.0), 6.0);
+                    paint = mix(mine, vec3(1.0), 0.12 * h2.z + 0.35 * grain);
+                    if (h2.y > 0.82) paint = mix(paint, u.pal1.rgb, 0.45);
+                    strong = (0.35 + 1.5 * h2.z * h2.z * h2.z) * mix(1.0 + 1.0 * grain, 0.4 + 5.0 * grain, smoothstep(0.4, 1.0, at)) * pow(sin(3.14159 * r.z), 0.6);
+                    strong *= mix(1.15, 0.75, smoothstep(0.3, 1.0, at));
+                    strong *= mix(1.6, 1.0, open);
+                    big = mix(2.4, 1.05, smoothstep(0.3, 0.75, at));
+                    if (second) strong *= mix(1.0, 0.25 + 1.3 * step(0.55, h.z), smoothstep(0.45, 0.8, at)); // the other one is thinner outside
+                    rest = 0.40 * smoothstep(0.38, 0.75, at) * (second ? 0.35 + 0.9 * smoothstep(0.1, -0.3, ipos.x - 1.4) : 1.0);
+                }
+                strong *= mix(role < 0.07 ? 0.45 : role < 0.14 ? 0.40 : 0.05, 1.0, smoothstep(0.0, 0.6, open)); // all in one spot: so much light would show the edges of its own glow
+                strong *= mix(rest, 1.0, min(lit, 1.0)) * max(lit, 1.0) * (1.0 + 0.35 * u.twins.w * open);
+                paint = mix(paint, vec3(0.80, 0.86, 1.0), 0.72 * u.twins.w);
+                uneven = 0.15;
+            } else { // a ball of ribbons: white where they start
+                float one = floor(r.x * 380.0), pick = hash(one * 2.17 + beat * 0.618);
+                vec3 mine = pick < 0.6 ? u.pal0.rgb : pick < 0.85 ? u.pal1.rgb : mix(u.pal0.rgb, vec3(1.0), 0.6);
+                float t = role < 0.10 ? 1.0 : r.y;
+                paint = role < 0.10 ? mix(mine, vec3(1.0), 0.6) : mix(mix(mine, vec3(1.0), 0.45), mine, smoothstep(0.0, 0.7, t));
+                strong = (role < 0.10 ? 1.6 : 1.5) * (0.4 + 1.2 * hash(one * 3.31));
+                big = 1.2 + 1.6 * t * hash(one * 5.3);
+            }
+        } else if (shape > 26.5) { // the rope, the rods, the current: sim.comp knows how bright each grain is
+            vec3 mine = u.pal0.rgb / max(max(u.pal0.r, max(u.pal0.g, u.pal0.b)), 0.2), other = u.pal1.rgb / max(max(u.pal1.r, max(u.pal1.g, u.pal1.b)), 0.2);
+            float full_ = (max(other.r, max(other.g, other.b)) - min(other.r, min(other.g, other.b)));
+            other = mix(mix(mine, vec3(1.0, 0.95, 0.85), 0.35), other, smoothstep(0.15, 0.45, full_)); // a grey one says nothing here
+            vec3 third = u.pal2.rgb;
+            if (shape > 29.5) { // as in light.frag (tinted)
+                float most3 = max(third.r, max(third.g, third.b)), rich = (most3 - min(third.r, min(third.g, third.b))) / max(most3, 0.15);
+                third = mix(mine * 0.75 + mine.brg * 0.38, third / max(most3, 0.2), smoothstep(0.25, 0.55, rich));
+                other = u.pal1.rgb / max(max(u.pal1.r, max(u.pal1.g, u.pal1.b)), 0.2);
+                other = mix(mine * 0.75 + mine.gbr * 0.38, other, smoothstep(0.25, 0.55, full_));
+            }
+            visible = 1.0;
+            uneven = 0.0;
+            paint = tint < 0.5 ? mine : tint < 1.5 ? other : tint < 2.5 ? third : mix(mine, vec3(0.92, 0.96, 1.0), tint < 3.5 ? 0.62 : 0.88);
+            strong = light;
+        } else if (shape > 25.5) { // the white ring, the surf and the air: how bright a grain is here is how bright it looks, whatever its size
+            float age = u.twins.x, loud = u.twins.y, surf = max(u.twins.w, 0.0), dip = max(-u.twins.w, 0.0);
+            vec3 mine = u.pal0.rgb / max(max(u.pal0.r, max(u.pal0.g, u.pal0.b)), 0.2), white = mix(mine, vec3(0.90, 0.95, 1.0), 0.80);
+            vec3 pick = rand3(seed, 37u); // hash() has so few values that those it picks would lie in rows
+            visible = 1.0;
+            uneven = 0.0;
+            float lit = 0.30 + 0.95 * loud * exp(-3.2 * age) + 0.55 * surf + 0.25 * (1.0 - loud); // those in the air shine when something goes off near them
+            paint = mix(white, mine, 0.65 * pick.y * pick.y);
+            if (role < 0.42) strong = step(pick.x, 0.85) * loud * (0.50 + 2.0 * pick.z * pick.z) * smoothstep(0.0, 0.05, age) * (1.0 - 0.35 * dip);
+            else if (role < 0.50) strong = step(pick.x, mix(0.016, 0.005, loud)) * (0.25 + 0.45 * pick.z);
+            else if (role < 0.70) strong = surf * (0.55 + 2.2 * pick.z * pick.z);
+            else strong = step(pick.x, 0.26) * (0.35 + 1.5 * pick.z * pick.z * pick.z) * lit * (1.0 - 0.5 * dip);
+        } else if (shape > 17.5) { // only the dust in front of the screens
+            paint = mix(u.pal0.rgb, vec3(0.8), 0.4) * 0.10;
+            strong = 4.0 * pow(hash(seed * 133.0), 22.0);
+            big = 1.1;
+            uneven = 0.0;
+        }
+        if (shape > 16.5 && shape < 17.5) { // stage lamps: some are on, others with the next beat
+            float lamp = mod(strand, 12.0), row = floor(lamp * 0.5), way = mod(sweep, 4.0);
+            float on = way < 0.5 ? 1.0 : way < 1.5 ? step(mod(row, 2.0), 0.5) : way < 2.5 ? step(0.5, mod(row, 2.0)) : step(0.5, hash(lamp * 3.7 + sweep * 0.37));
+            float pick = hash(beat * 0.618 + 0.3 * step(2.5, row));
+            vec3 light = pick < 0.5 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : u.pal2.rgb;
+            float down = clamp((1.28 - ipos.y) / 2.2, 0.0, 1.0);
+            paint = mix(light, vec3(1.0), 0.55 * exp(-6.0 * down));
+            strong = role < 0.05 ? 1.2 : role > 0.80 ? 0.25 : 0.30 / (0.35 + 2.2 * down);
+            strong *= mix(0.05, 1.0, on);
+            uneven = 0.25;
+        }
+        if (shape > 12.5 && shape < 13.5) { // loudspeakers: rims white, cones in colour; one of the two is lit, the other with the next beat
+            float side = mod(strand, 2.0);
+            float lit = mod(sweep + side, 2.0) < 0.5 ? 1.0 : 0.3;
+            paint = role < 0.30 ? mix(u.pal0.rgb, vec3(1.0), 0.7) : role < 0.55 ? u.pal0.rgb : role < 0.78 ? mix(u.pal1.rgb, vec3(1.0), 0.25) : u.pal2.rgb;
+            strong = (role < 0.30 ? 0.5 : role < 0.55 ? 0.22 : role < 0.78 ? 0.34 : 0.10) * lit;
+            uneven = role < 0.55 ? 0.2 : 0.6;
+        }
+        if (shape > 10.5 && shape < 11.5) { // a ball of light, and beams: with every beat other beams are lit
+            float d = length(ipos.xyz - vec3(0.0, 0.05, -1.2));
+            if (role < 0.12) {
+                paint = mix(u.pal1.rgb, vec3(1.0), 0.6);
+                strong = 0.05 * (0.4 + smoothstep(0.3, 0.62, d)); // brightest at its rim
+                uneven = 0.3;
+            } else {
+                float pick = hash(strand * 1.7 + beat * 0.37);
+                paint = pick < 0.5 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : u.pal2.rgb;
+                strong = 0.30 * (hash(strand * 3.1 + beat * 0.77) > 0.4 ? 1.0 : 0.05);
+                visible *= 1.5 / (1.0 + 1.6 * d);
+                uneven = 0.4;
+            }
+        }
+        if (shape > 8.5 && shape < 9.5) { // the artist's mark: nearly white; its threads take the cover's colours
+            float pick = hash(strand * 2.17 + beat * 0.618);
+            vec3 loose = pick < 0.5 ? u.pal0.rgb : pick < 0.8 ? u.pal1.rgb : u.pal2.rgb;
+            paint = mix(mix(u.pal0.rgb, vec3(1.0), 0.35), loose, smoothstep(0.15, 0.6, u.logo.z));
+            // At rest its lines are faint; a ball of light that touches it sets them alight. Sometimes only a few strokes
+            // of it are lit, and these run along its lines.
+            vec2 q = ipos.xy * 3.1;
+            float run = sin(q.x * 1.7 + q.y * 1.1 + u.misc.y * 2.6 + 1.6 * sin(q.y * 2.3 - u.misc.y * 1.9)) * sin(q.y * 1.6 - q.x * 1.1 + u.misc.y * 1.7);
+            run = smoothstep(0.50, 0.75, run) * step(0.5, ipos.w);
+            ipos.w = 0.0;
+            paint = mix(mix(u.pal0.rgb, loose, smoothstep(0.15, 0.6, u.logo.z)) * 0.30, paint, u.own2.y) + lamps(ipos.xyz) * 0.55;
+            paint *= mix(1.0, 2.0 * run, u.own2.y);
+            strong = 0.30 * (1.0 + 0.8 * smoothstep(0.1, 0.7, u.logo.z));
+            uneven = 0.2;
+        }
+        if (u.logo.y > 0.02 && hash(seed * 83.0) < 0.07) { // the small one above the subject, or the large one instead of it (also in sim.comp)
+            bool pale = u.world.y > 25.5 && u.world.y < 28.5; // in front of so much white
+            paint = mix(u.pal1.rgb, vec3(1.0), pale ? 0.8 : 0.4);
+            strong = (u.logo.w > 0.5 ? (pale ? 2.1 : 1.10) : 0.16) * u.logo.y * (0.5 + 0.5 * step(0.15, hash(floor(u.misc.y * 9.0) + 3.0 * floor(seed * 6.0))));
+            visible = 1.0;
+            big = 0.75;
+            uneven = 0.1;
+        }
+        strong *= 1.0 - u.pal2.w * 0.92 * step(0.3, hash(strand * 5.7 + 2.0)); // in a quiet stretch only some lines are left
+        col = paint * strong * (0.42 + 0.45 * u.pal1.w) * u.world.x;
+    }
+    // Streams towards the subject (the same choice as in sim.comp), and what is left of the subject itself.
+    float kind = step(0.5, code) * step(code, 4.5);
+    float away = clamp(ipos.w, 0.0, 1.0), touch = 0.0; // the mark uses ipos.w for something else, see above
+    bool streams = kind > 0.5 && u.own.x > 0.25 + 0.5 * hash(seed * 43.0) && (code == 1.0 || hash(seed * 61.0) < 0.8 || u.logo.w > 0.5);
+    if (streams) {
+        touch = away;
+        away = 0.0;
+        float most = max(col.r, max(col.g, col.b));
+        vec3 mine = col / max(most, 1e-4); // the colour it had in the cover
+        float fresh = smoothstep(0.75, 1.0, u.own.x);
+        float own1 = pow(hash(seed * 133.0), 5.0) * 6.0; // few bright ones, many faint
+        float which = hash(seed * 211.0);
+        vec3 body = mix(which < 0.9 ? u.pal0.rgb : u.pal2.rgb, mine, 0.6 * clamp(most * 5.0, 0.0, 1.0));
+        float ground = (1.0 - smoothstep(-0.90, -0.80, ipos.y)) * ((u.world.y > 3.5 && u.world.y < 4.5) || (u.world.y > 9.5 && u.world.y < 10.5) || (u.world.y > 14.5 && u.world.y < 15.5) || u.world.y > 18.5 ? 0.0 : 1.0); // what has run off it lies there in another colour
+        body = mix(body, u.pal1.rgb, ground * 0.8);
+        float far = smoothstep(-4.0, -1.5, ipos.z);
+        vec3 loose = body * (0.06 + 0.15 * own1) * mix(0.35 * far, 1.6, touch) * (0.8 + 0.6 * u.pal1.w);
+        float few = step(hash(seed * 59.0), 0.05); // where there are flakes or sparks, only some of them, larger
+        if (u.world.y > 6.5 && u.world.y < 7.5) { loose *= mix(8.0, few * 9.0, 1.0 - touch); big = mix(2.2, 1.0, touch); }
+        if (u.logo.w > 0.5) { // the dust around the mark: nearly dark, until a ball of light takes hold of it; touch: not in the mark's shadow
+            vec3 rest = mix(u.pal1.rgb, u.pal0.rgb, 0.35 + 0.3 * sin(ipos.x * 0.9 + 1.0)) * 0.16 * exp(-0.22 * dot(ipos.xy, ipos.xy));
+            loose = (rest + lamps(ipos.xyz)) * touch * touch * u.own2.z * (0.12 + 1.9 * pow(hash(seed * 133.0), 4.0)) * 1.7;
+            big = 1.15;
+        }
+        if (u.world.y > 18.5) loose *= mix((u.world.y > 22.5 && u.world.y < 23.5) || (u.world.y > 26.5 && u.world.y < 28.5) || u.world.y > 29.5 ? 0.0 : 0.10, 1.0, touch); // nothing but the subject itself
+        if (u.world.y > 14.5 && u.world.y < 15.5) loose *= mix(0.35, 1.0, touch);
+        if (u.world.y > 29.5) loose *= exp(-3.0 * dot(ipos.xy, ipos.xy)); // farther out there is the place itself
+        if ((u.world.y > 13.5 && u.world.y < 14.5) || (u.world.y > 15.5 && u.world.y < 16.5)) loose *= mix(0.15, 1.0, smoothstep(-0.92, -0.62, ipos.y)); // grains pile up where the subject stands
+        if (u.world.y > 13.5 && u.world.y < 14.5) loose = loose * mix(0.25, 1.0, touch) + body * lamps(ipos.xyz) * (0.1 + 1.3 * touch) * 0.5 * u.world.x; // a ball of light shows the subject
+        if (u.world.y > 25.5 && u.world.y < 26.5) loose = mix(loose, vec3(dot(loose, vec3(0.5))), 0.6) * 0.8 * (0.04 + 0.96 * smoothstep(-0.62, -0.20, ipos.y)); // and what runs over it is white
+        col = mix(col, loose, fresh);
+    } else if (kind > 0.5 && u.world.y > 25.5 && code > 1.5 && code < 4.5) { // among all this white the subject itself is seen: white, as a figure of light
+        vec3 mine = u.pal0.rgb / max(max(u.pal0.r, max(u.pal0.g, u.pal0.b)), 0.2);
+        float own1 = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(col, mix(mine, vec3(0.92, 0.96, 1.0), u.world.y > 28.5 ? 0.12 : 0.75) * (u.world.y > 31.5 ? 0.17 : u.world.y > 28.5 ? 0.30 : u.world.y > 27.5 ? 0.45 : 1.0) * (0.10 + 1.1 * sqrt(max(own1, 0.0))) * BODY, u.own.x);
+    } else if (kind > 0.5) col *= mix(1.0, code == 1.0 ? 0.0 : 0.018, u.own.x);
+    if (code < 0.5 && (u.world.y > 29.5 || (u.world.y > 26.5 && u.world.y < 27.5))) col *= 1.0 - u.own.x; // the cover's dust: one would see that it fills a box
+    if (kind > 0.5 && u.logo.w >= 0.5 && u.world.y > 26.5 && u.world.y < 27.5) col *= 0.0; // the rope has sparks of its own
+    if (kind > 0.5 && u.logo.w < 0.5 && u.world.y > 26.5 && u.world.y < 27.5) { // what flies into the ring (or is thrown off) is dark until it is nearly there
+        vec3 gone = ipos.xyz - home * vec3(u.sun.w, u.sun.w, u.own.z) - vec3(0.0, u.own.y, 0.0);
+        col *= mix(1.0, exp(-35.0 * dot(gone, gone)), u.own.x);
+    }
+    if (code > 4.5 && u.world.x <= 0.02) {
+        float lit = smoothstep(0.6, 0.95, u.extra.w); // threads light up once they are in place
+        col = paint * 0.085 * lit;
+        visible = 1.0;
+        away *= 1.0 - u.extra.w;
+    }
+    // Layers of light: most of a place stays dim, a few of its grains are far brighter and sparkle, and what is near stands out
+    // from what is far. Only where the place is built of plain grains; the others have their own.
+    float layers = code > 4.5 && ((u.world.y > 0.5 && u.world.y < 5.5) || (u.world.y > 7.5 && u.world.y < 9.5) || (u.world.y > 10.5 && u.world.y < 17.5)) ? smoothstep(0.3, 0.7, u.own.x) * u.world.x : 0.0, star = 0.0;
+    if (layers > 0.0) {
+        float lot3 = fract(sin(seed * 9157.7) * 6131.3);
+        star = layers * smoothstep(0.9955, 0.9975, lot3) * (0.25 + 0.75 * pow(0.5 + 0.5 * sin(u.misc.y * (1.0 + 3.0 * fract(lot3 * 777.0)) + lot3 * 9000.0), 3.0));
+        col += mix(paint / max(max(paint.r, max(paint.g, paint.b)), 0.2), vec3(1.0), 0.5) * 22.0 * star * star * visible * (0.6 + 0.8 * u.pal1.w); // its own light: the place may be nearly dark there
+    }
+    float plain = code > 4.5 ? 1.0 - smoothstep(0.05, 0.45, u.own.x) : 0.0; // the background: even, it does not sparkle
+    away *= 1.0 - plain;
+    if (code > 4.5) {
+        col = col * visible + behind;
+        visible = 1.0;
+        if (plain > 0.0) { // the grains of the picture behind: few bright, many faint; ipos.w: how far up each is (sim.comp)
+            float lot2 = fract(sin(seed * 7919.3) * 3571.9);
+            float own1 = (0.35 + 2.6 * lot2 * lot2 * lot2) * (u.own.x <= 0.3 ? ipos.w : 1.0);
+            col *= mix(1.0, own1, plain);
+            behind *= mix(1.0, own1, plain);
+        }
+    }
+
+    vec4 vp = u.view * vec4(ipos.xyz, 1.0);
+    vec3 vv = mat3(u.view) * ivel.xyz;
+    float dist = max(-vp.z, 0.05);
+    float pxPerUnit = u.screen.y * u.proj[1][1] * 0.5 / dist;
+
+    float s0 = u.screen.z * u.look.z / dist;
+    if (code > 4.5) s0 *= 1.0 + (0.15 + 1.1 * fract(seed * 517.3)) * plain;
+    s0 *= mix(1.0, big, smoothstep(0.3, 0.7, u.own.x)); // the background: soft, no grain
+    s0 *= 1.0 + 1.1 * star;
+    col *= mix(1.0, clamp(exp((u.look.z - dist) * 0.10), 0.78, 1.40), layers);
+    float coc = abs(dist - u.look.z) * u.look.w * pxPerUnit * (1.0 + 0.8 * layers * step(dist, u.look.z));
+    float s = max(sqrt(s0 * s0 + coc * coc), 0.8);
+
+    vec2 pv = vv.xy * pxPerUnit * u.look.y; // pixels travelled while the shutter is open
+    if (code > 4.5) pv *= 1.0 + 3.0 * plain; // long strokes, so that the stream can be seen
+    float len = min(length(pv), 70.0);
+    vec2 axis = len > 0.001 ? pv / max(length(pv), 0.0001) : vec2(1.0, 0.0);
+    vec2 perp = vec2(-axis.y, axis.x);
+    float along = s + len * 0.5;
+
+    vec4 clip = u.proj * vp;
+    if (clip.w < 0.06) return;
+    vec2 at = clip.xy / clip.w;
+    if (any(greaterThan(abs(at), 1.0 + (along + s) * 2.0 / u.screen.xy))) return; // outside the window
+
+    if (code > 1.5 && code < 4.5 && !streams) { // the subject is a body: lit from one side, a thin light along its edge
+        float q = told - code * 1024.0;
+        vec3 n = vec3(floor(q / 32.0), mod(q, 32.0), 0.0) / 31.0 * 2.0 - 1.0;
+        n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
+        if (code == 3.0) n = -n;
+        vec3 eye = normalize(transpose(mat3(u.view)) * vec3(0.0, 0.0, 1.0));
+        float lit = 0.30 + 1.6 * pow(max(dot(n, u.sun.xyz), 0.0), 1.3);
+        float rim = pow(1.0 - clamp(abs(dot(n, eye)), 0.0, 1.0), 3.0) * max(dot(n, -u.sun.xyz) + 0.6, 0.0);
+        col *= mix(1.0, lit, u.pal0.w * (1.0 - clamp(ipos.w, 0.0, 1.0)));
+        col += mix(u.pal0.rgb, u.pal1.rgb, 0.25) * rim * 0.36 * u.pal0.w * (1.0 - u.own.x);
+    }
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col *= mix(1.0, smoothstep(0.0, 0.5, lum) * 1.3, code > 4.5 || streams ? 0.0 : u.more.x); // only the bright parts stay
+    // One colour for everything, the brightest parts white-hot (as fire, not as a tinted photograph).
+    float t = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    vec3 one = mix(u.tint.rgb, vec3(1.0), u.extra.z);
+    vec3 mono = mix(one * t * 1.7, vec3(t * 1.35), smoothstep(0.6, 1.3, t));
+    col = mix(col, mono, code > 4.5 || streams ? u.extra.z * 0.6 : u.tint.a);
+    // Loose particles are sparks: a few bright, most faint (the same light in all, not a fog).
+    float r = fract(sin(seed * 4373.7) * 917.3);
+    float e = mix(5.0, u.extra.x, away);
+    float spark = pow(r, e) * (e + 1.0);
+    col *= mix(1.0, spark, streams ? 0.0 : code > 4.5 ? uneven * u.world.x * (1.0 - u.world.w) : clamp(u.more.y * (0.4 + away), 0.0, 1.0));
+    col *= visible;
+    if (code > 4.5) col = mix(col, behind, plain);
+    col *= mix(1.0, u.more.z, away);
+    // What lies on the floor glows in the other colour.
+    float landed = (1.0 - smoothstep(u.more.w + 0.04, u.more.w + 0.3, ipos.y)) * u.extra.y * (1.0 - plain);
+    col = mix(col, u.hot.rgb * (dot(col, vec3(0.33)) * 2.2 + 0.004), landed);
+    float speed = length(ivel.xyz);
+    float heat = clamp(speed * 0.35 + ipos.w * 0.5, 0.0, 1.0) * u.hot.a * (1.0 - plain);
+    col = mix(col, u.hot.rgb * (lum * 1.4 + 0.02), heat);
+    float tw = pow(0.5 + 0.5 * sin(u.misc.y * (2.0 + seed * 9.0) + seed * 100.0), 8.0);
+    col *= 1.0 + u.misc.z * tw * 4.0 * (1.0 - plain);
+    col *= exp(-max(dist - u.look.z, 0.0) * u.misc.w);
+    col *= smoothstep(0.15, 0.6, dist);
+    bool leafy = code > 4.5 && u.world.y > 25.5 && ipos.w > 0.0 && u.own.x > 0.3;
+    if (leafy) { // ivel is half its length
+        float ln = length(vv.xy) + 1e-6;
+        axis = vv.xy / ln;
+        float full_ = max(length(vv), 1e-6) * pxPerUnit, blur = coc * 0.35 + 0.25;
+        along = ln * pxPerUnit;
+        float thin = full_ * ipos.w;
+        s = thin + blur;
+        col *= thin / s * along / (along + blur); // out of focus, or smaller than a point of the screen: fainter
+        along += blur;
+        len = 0.0;
+    }
+    vec3 color = leafy ? col * u.look.x : col * u.look.x * u.screen.w / (s * mix(s, along, 1.0 - 0.75 * away)); // sparks keep their light when stretched
+    // Most of the dots are too faint to be seen by themselves. Of these only some are drawn, as much brighter as they are
+    // fewer: the light stays the same, the graphics card has far less to add up.
+    float peak = max(color.r, max(color.g, color.b)), share = clamp(peak / (FAINT * max(u.look.x, 0.002) * u.few.x), 0.0, 1.0);
+    if (share < 1.0) {
+        if (fract(seed * 7151.37) >= share || share < 0.004) return;
+        color /= share;
+    }
+    uint n = atomicAdd(N.n[1], 1u);
+    D.d[n].at = vec4(at, clip.z / clip.w, along);
+    D.d[n].look = uvec4(packHalf2x16(vec2(s, leafy ? 1.0 : 0.0)), packHalf2x16(axis), packHalf2x16(color.rg), packHalf2x16(vec2(color.b, 0.0)));
+}
+
+// The subject as something solid: only how far away it is.
+void hide(uint i, vec4 ipos, vec4 col0, vec4 col1)
+{
+    bool first = u.misc.x < 0.5;
+    float code = floor((first ? col0.w : col1.w) / 1024.0);
+    if ((code != 2.0 && code != 4.0) || u.logo.w >= 0.5) return;
+    if (u.world.y > 26.5 && u.world.y < 27.5 && u.twins.w < 1.0) return; // still on their way into the ring: a hole without them
+    vec4 home = first ? H0.h[i].pos : H1.h[i].pos;
+    vec3 at = ipos.xyz;
+    if (u.own.x > 0.5) { // its particles are elsewhere: where they belong
+        at = home.xyz * vec3(u.sun.w, u.sun.w, u.own.z);
+        at.y += u.own.y;
+    } else if (ipos.w >= 0.35) return; // once it flies apart it hides nothing
+    if (u.world.y > 26.5 && u.world.y < 27.5 && distance(ipos.xyz, at) > 0.04) return; // not there yet
+    if (home.w >= (u.own.x > 0.5 ? 0.4 : 0.1)) return;
+    vec4 vp = u.view * vec4(at, 1.0);
+    vec4 clip = u.proj * vp;
+    if (clip.w < 0.06) return;
+    // A little behind its surface: what lies on it stays visible. Farther once its particles loosen,
+    // or they would hide one another and leave a black shape.
+    vp.z -= u.own.x > 0.5 ? 0.03 : 0.04 + 0.7 * clamp(ipos.w * 4.0, 0.0, 1.0);
+    vec4 deeper = u.proj * vp;
+    float s = max(3.0 * u.screen.y / 1080.0 * u.look.z / max(-vp.z, 0.05), 1.2) / sqrt(u.few.x); // fewer, so larger: no holes
+    uint n = atomicAdd(N.n[5], 1u);
+    M.d[n] = vec4(clip.xy / clip.w, deeper.z / deeper.w, s);
+}
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (float(i) >= u.own2.x) return;
+    if (u.few.x < 1.0 && fract(float(gl_WorkGroupID.x) * 0.61803399) >= u.few.x) return; // only some of them: whole groups, each of which is spread over everything
+    vec4 ipos = P.p[i].pos, ivel = P.p[i].vel, col0, col1;
+    if (u.misc.x <= 0.0) col0 = col1 = H0.h[i].col; // only between two covers both are looked at
+    else if (u.misc.x >= 1.0) col0 = col1 = H1.h[i].col;
+    else { col0 = H0.h[i].col; col1 = H1.h[i].col; }
+    hide(i, ipos, col0, col1);
+    paint(ipos, ivel, col0, col1, (u.misc.x < 0.5 ? H0.h[i].pos : H1.h[i].pos).xyz);
+}
