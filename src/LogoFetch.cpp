@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include "Players.h"
 
 QString plainName(const QString& artist)
 {
@@ -38,7 +39,7 @@ QString plainName(const QString& artist)
 QStringList artistsOf(const QString& told)
 {
     const QString artist = told.section(QStringLiteral(" \u2014 "), 0, 0); // Apple Music says "artist — album" where the artist belongs
-    static const QRegularExpression between(QStringLiteral("\\s*[,&]\\s*|\\s+(x|vs\\.?|feat\\.?|ft\\.?|with|and)\\s+"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression between(QStringLiteral("\\s*[,&\u3001\uff0c\uff06]\\s*|\\s*/\\s*|\\s+(x|vs\\.?|feat\\.?|ft\\.?|with|and)\\s+"), QRegularExpression::CaseInsensitiveOption);
     QStringList out{artist.trimmed()};
     for (const QString& part : artist.split(between, Qt::SkipEmptyParts)) if (!out.contains(part.trimmed())) out << part.trimmed();
     out.removeAll(QString());
@@ -105,12 +106,13 @@ struct Net {
     QByteArray get(const QUrl& url, int ms, qint64 most, int gap, QUrl* where = nullptr)
     {
         if (url.scheme() != QLatin1String("https") || !url.host().contains('.') || !QHostAddress(url.host()).isNull()) return {};
-        if (nowMs() < resting().value(url.host(), 0)) { trouble = true; return {}; }
+        static std::mutex gate; // logos and covers may be looked up at the same time
+        { std::lock_guard<std::mutex> g(gate); if (nowMs() < resting().value(url.host(), 0)) { trouble = true; return {}; } }
         for (int attempt = 0; attempt < 5; ++attempt) {
-            static QHash<QString, qint64> asked; // under oneAtATime
-            const qint64 since = nowMs() - asked.value(url.host(), 0);
+            static QHash<QString, qint64> asked;
+            qint64 since;
+            { std::lock_guard<std::mutex> g(gate); since = nowMs() - asked.value(url.host(), 0); asked[url.host()] = nowMs() + std::max<qint64>(0, gap - since); }
             if (since < gap) QThread::msleep(ulong(gap - since));
-            asked[url.host()] = nowMs();
             QNetworkRequest ask(url);
             ask.setHeader(QNetworkRequest::UserAgentHeader, QByteArrayLiteral("AtomPlayer/1.0"));
             ask.setTransferTimeout(ms);
@@ -130,19 +132,19 @@ struct Net {
             reply->deleteLater();
             if (ok) return data;
             if (status == 429 || status == 503) if (attempt < 4) { QThread::msleep(1500 + 1500 * attempt); continue; } // too many at once there: nobody waits for this, so later
-            const bool known = url.host().endsWith(QLatin1String("theaudiodb.com")) || url.host().endsWith(QLatin1String("wikipedia.org")) || url.host().endsWith(QLatin1String("wikimedia.org")) || url.host().endsWith(QLatin1String("musicbrainz.org")) || url.host().endsWith(QLatin1String("fandom.com"));
-            if (known && (status == 0 || status == 429 || status >= 500)) { trouble = true; resting()[url.host()] = nowMs() + 60000; } // an artist's site that is gone is no trouble of ours
+            const bool known = url.host() == QLatin1String("itunes.apple.com") || url.host() == QLatin1String("api.deezer.com") || url.host().endsWith(QLatin1String("theaudiodb.com")) || url.host().endsWith(QLatin1String("wikipedia.org")) || url.host().endsWith(QLatin1String("wikimedia.org")) || url.host().endsWith(QLatin1String("musicbrainz.org")) || url.host().endsWith(QLatin1String("fandom.com"));
+            if (known && (status == 0 || status == 429 || status >= 500)) { trouble = true; std::lock_guard<std::mutex> g(gate); resting()[url.host()] = nowMs() + 60000; } // an artist's site that is gone is no trouble of ours
             return {};
         }
         return {};
     }
-    QJsonObject json(const QString& base, const QList<QPair<QString, QString>>& query, int gap)
+    QJsonObject json(const QString& base, const QList<QPair<QString, QString>>& query, int gap, int ms = 7000)
     {
         QUrl url(base);
         QUrlQuery q;
         for (const auto& [k, v] : query) q.addQueryItem(k, QString::fromUtf8(QUrl::toPercentEncoding(v)));
         url.setQuery(q);
-        return QJsonDocument::fromJson(get(url, 7000, 4 << 20, gap)).object();
+        return QJsonDocument::fromJson(get(url, ms, 4 << 20, gap)).object();
     }
 };
 
@@ -562,4 +564,71 @@ int fetchLogos(const QString& who, QString* note, bool quick)
     if (!from.isEmpty()) say(QStringLiteral("%1: %2").arg(who, from.join(QStringLiteral(", "))));
     else say(who + (any ? QStringLiteral(": no more than before") : ": none (" + why + ')') + (net.trouble ? QStringLiteral("; not all places answered") : QString()));
     return int(from.size());
+}
+
+// ---- Covers, for songs whose program shows none (the user agreed on 2026-12-20) ----
+namespace {
+// "Song (feat. X) [Remix]" -> "song"; only what both sides surely share is compared.
+QString bareTitle(QString t)
+{
+    static const QRegularExpression extra(QStringLiteral("\\s*[\\(\\[\uff08\u3010].*$|\\s+-\\s+.*$"));
+    t.remove(extra);
+    return plainName(t);
+}
+bool sameSong(const QString& title0, const QString& artist0, const QString& theirTitle0, const QString& theirArtist0)
+{
+    const QString title = simplifiedChinese(title0), artist = simplifiedChinese(artist0), theirTitle = simplifiedChinese(theirTitle0), theirArtist = simplifiedChinese(theirArtist0);
+    const QString a = bareTitle(title), b = bareTitle(theirTitle);
+    if (a.isEmpty() || b.isEmpty() || (a != b && !(a.size() >= 4 && b.startsWith(a)) && !(b.size() >= 4 && a.startsWith(b)))) return false;
+    const QString them = plainName(theirArtist);
+    for (const QString& who : artistsOf(artist)) {
+        const QString w = plainName(who);
+        if (w.size() >= 2 && (them.contains(w) || (them.size() >= 2 && w.contains(them)))) return true;
+    }
+    return false;
+}
+bool hasHan(const QString& s) { for (const QChar c : s) if (c.unicode() >= 0x3040 && c.unicode() <= 0x9fff) return true; return false; }
+}
+
+QByteArray fetchCover(const QString& title, const QString& artist, QString* note)
+{
+    static std::mutex m;
+    static QHash<QString, QByteArray> known; // this run only: nothing is kept on the disk
+    const QString key = title + QLatin1Char('\n') + artist;
+    { std::lock_guard<std::mutex> g(m); if (known.contains(key)) { if (note) *note = QStringLiteral("cover: asked before"); return known.value(key); } }
+    Net net;
+    QByteArray found;
+    QString from;
+    // Apple's shop search: the one the most songs are in (the Chinese shop too, for Chinese names). No key, no account.
+    QStringList shops{QStringLiteral("us")};
+    if (hasHan(title + artist)) shops = QStringList{QStringLiteral("tw"), QStringLiteral("hk"), QStringLiteral("us")}; // its Chinese shop gives no answers to this search
+    for (const QString& shop : shops) {
+        const QJsonObject o = net.json(QStringLiteral("https://itunes.apple.com/search"), {{"term", artist.section(QStringLiteral(" \u2014 "), 0, 0) + QLatin1Char(' ') + title}, {"media", "music"}, {"entity", "song"}, {"limit", "15"}, {"country", shop}}, 3000, 5000);
+        for (const auto v : o.value(QLatin1String("results")).toArray()) {
+            const QJsonObject r = v.toObject();
+            if (!sameSong(title, artist, r.value(QLatin1String("trackName")).toString(), r.value(QLatin1String("artistName")).toString())) continue;
+            QString art = r.value(QLatin1String("artworkUrl100")).toString();
+            if (art.isEmpty()) continue;
+            art.replace(QLatin1String("100x100bb"), QLatin1String("1000x1000bb"));
+            found = net.get(QUrl(art), 8000, 8 << 20, 0);
+            if (!found.isEmpty()) { from = QStringLiteral("Apple (%1)").arg(shop); break; }
+        }
+        if (!found.isEmpty()) break;
+    }
+    // Deezer's open search, no key either.
+    if (found.isEmpty()) {
+        const QJsonObject o = net.json(QStringLiteral("https://api.deezer.com/search"), {{"q", QStringLiteral("artist:\"%1\" track:\"%2\"").arg(artistsOf(artist).value(artistsOf(artist).size() > 1 ? 1 : 0), title)}, {"limit", "15"}}, 1000, 5000);
+        for (const auto v : o.value(QLatin1String("data")).toArray()) {
+            const QJsonObject r = v.toObject();
+            if (!sameSong(title, artist, r.value(QLatin1String("title")).toString(), r.value(QLatin1String("artist")).toObject().value(QLatin1String("name")).toString())) continue;
+            const QString art = r.value(QLatin1String("album")).toObject().value(QLatin1String("cover_xl")).toString();
+            if (art.isEmpty()) continue;
+            found = net.get(QUrl(art), 8000, 8 << 20, 0);
+            if (!found.isEmpty()) { from = QStringLiteral("Deezer"); break; }
+        }
+    }
+    if (!found.isEmpty() && QImage::fromData(found).isNull()) found.clear();
+    if (note) *note = found.isEmpty() ? (net.trouble ? QStringLiteral("cover: no answer") : QStringLiteral("cover: none found")) : QStringLiteral("cover: from ") + from;
+    if (!net.trouble || !found.isEmpty()) { std::lock_guard<std::mutex> g(m); known.insert(key, found); }
+    return found;
 }

@@ -41,6 +41,15 @@ void Choices::load(const QString& file)
     high = std::clamp(s.value("highlights", 1).toInt(), 0, 2);
     wide = s.value("wide", 1).toInt() != 0;
     sharp = std::clamp(s.value("sharpness", 100).toInt(), 25, 100);
+    for (int k = 0; k < 2; ++k) {
+        const QString at = QLatin1String(k ? "next" : "desk");
+        keys[k].mods = s.value(at + "KeyMods", keys[k].mods).toInt() & 15;
+        keys[k].vk = std::clamp(s.value(at + "Key", keys[k].vk).toInt(), 0, 254);
+        keys[k].name = s.value(at + "KeyName", keys[k].name).toString();
+    }
+    deskScreen = std::clamp(s.value("deskScreen", 0).toInt(), 0, 1);
+    deskRest = s.value("deskRest", 1).toInt() != 0;
+    deskStart = s.value("deskStart", 0).toInt() != 0;
 }
 void Choices::save(const QString& file) const
 {
@@ -55,6 +64,15 @@ void Choices::save(const QString& file) const
     s.setValue("hdr", hdr);
     s.setValue("highlights", high);
     s.setValue("wide", wide);
+    for (int k = 0; k < 2; ++k) {
+        const QString at = QLatin1String(k ? "next" : "desk");
+        s.setValue(at + "KeyMods", keys[k].mods);
+        s.setValue(at + "Key", keys[k].vk);
+        s.setValue(at + "KeyName", keys[k].name);
+    }
+    s.setValue("deskScreen", deskScreen);
+    s.setValue("deskRest", deskRest);
+    s.setValue("deskStart", deskStart);
 }
 
 void Panel::setNow(int scene, int forced, int fps)
@@ -111,7 +129,7 @@ void Panel::act(const Hit& h)
     dirty_ = true;
     switch (h.what) {
     case Close: setOpen(false); return;
-    case Tab: tab_ = h.which; scroll_ = scrollTo_ = 0; return;
+    case Tab: tab_ = h.which; scroll_ = scrollTo_ = 0; recording_ = -1; return;
     case Play: if (play) play(h.which); return;
     case Auto: if (play) play(-1); return;
     case Order_: choices.order = h.which; break;
@@ -125,6 +143,12 @@ void Panel::act(const Hit& h)
     case Hdr: choices.hdr = h.which; break;
     case High: choices.high = h.which; break;
     case Wide: choices.wide = h.which; break;
+    case DeskNow: recording_ = -1; if (desk) desk(); return;
+    case KeyRecord: recording_ = recording_ == h.which ? -1 : h.which; keyNote_[h.which].clear(); return;
+    case KeyOff: recording_ = -1; choices.keys[h.which] = {}; keyNote_[h.which].clear(); if (keyChanged) keyChanged(); break;
+    case DeskScreen: choices.deskScreen = h.which; break;
+    case DeskRest: choices.deskRest = h.which; break;
+    case DeskStart: choices.deskStart = h.which; break;
     }
     if (changed) changed();
 }
@@ -174,7 +198,7 @@ void Panel::paint()
     p.drawLine(c + QPointF(-4.5, -4.5), c + QPointF(4.5, 4.5));
     p.drawLine(c + QPointF(-4.5, 4.5), c + QPointF(4.5, -4.5));
     hits_.push_back({close, Close, 0});
-    row(54, {text("效果"), text("性能"), text("显示")}, tab_, Tab, {0, 1, 2});
+    row(54, {text("效果"), text("性能"), text("显示"), text("壁纸")}, tab_, Tab, {0, 1, 2, 3});
 
     area = QRectF(6, 94, size.width() - 12, size.height() - 94 - 10);
     p.setClipRect(area);
@@ -225,6 +249,47 @@ void Panel::paint()
             const double tall = std::max(30.0, list.height() * list.height() / whole);
             slab(QRectF(size.width() - 8, list.top() + (list.height() - tall) * std::clamp(scroll_ / most_, 0.0, 1.0), 3, tall), 1.5, QColor(255, 255, 255, 60));
         }
+    } else if (tab_ == 3) {
+        double y = 100 - scroll_;
+        auto title = [&](const char* t) { say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
+        auto words = [&](const QString& t, const QColor& c) {
+            const QFont f = font(12);
+            const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 2, 500), Qt::TextWordWrap, t).height();
+            say(QRectF(left + 2, y, wide - 2, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
+            y += tall + 8;
+        };
+        const QRectF go(left, y, wide, 40);
+        slab(go, 20, hot(go) ? QColor(52, 188, 90, 150) : QColor(52, 188, 90, 105));
+        say(go, Qt::AlignCenter, text("设为壁纸"), font(14, QFont::DemiBold), strong);
+        reach(go, DeskNow, 0);
+        y += 50;
+        words(text("画面会铺满一个屏幕，放在桌面图标后面。你的壁纸不会被改，退出后桌面照旧。按快捷键或点任务栏右下角的图标回到窗口。"), weak);
+        // The keys work anywhere in Windows, also while it is the wallpaper.
+        for (int which = 0; which < 2; ++which) {
+            title(which ? "下一个效果的快捷键（在哪儿都能按）" : "壁纸的快捷键（在哪儿都能按，开或关）");
+            const Choices::Hot& hk = choices.keys[which];
+            const bool now = recording_ == which;
+            const QRectF shown(left, y, wide - 132, 34), change(right - 126, y + 2, 64, 30), off(right - 58, y + 2, 58, 30);
+            slab(shown, 10, now ? QColor(52, 188, 90, 80) : fill);
+            say(shown, Qt::AlignCenter, now ? text("按下新的组合…") : hk.vk ? hk.name : text("没有"), font(14, QFont::DemiBold), now || hk.vk ? strong : weak);
+            reach(shown, KeyRecord, which);
+            slab(change, 15, hot(change) ? chosen : fill); say(change, Qt::AlignCenter, now ? text("取消") : text("更改"), font(13), strong); reach(change, KeyRecord, which);
+            slab(off, 15, hot(off) ? chosen : fill); say(off, Qt::AlignCenter, text("不用"), font(13), strong); reach(off, KeyOff, which);
+            y += 42;
+            if (now) words(text("要带 Ctrl、Alt 或 Win。Esc 取消。"), weak);
+            if (!keyNote_[which].isEmpty()) words(keyNote_[which], QColor(255, 170, 150));
+            y += 4;
+        }
+        title("放在哪个屏幕");
+        row(y, {text("窗口所在的"), text("主屏幕")}, choices.deskScreen, DeskScreen, {0, 1});
+        y += 46;
+        title("被全屏或最大化的窗口挡住时");
+        row(y, {text("暂停省电"), text("照常")}, choices.deskRest ? 0 : 1, DeskRest, {1, 0});
+        y += 46;
+        title("打开 Atom Player 时直接设为壁纸");
+        row(y, {text("否"), text("是")}, choices.deskStart, DeskStart, {0, 1});
+        y += 46;
+        most_ = std::max(0.0, y + scroll_ + 6 - area.bottom());
     } else if (tab_ == 2) {
         double y = 100 - scroll_;
         auto title = [&](const char* t) { say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };

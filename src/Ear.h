@@ -13,16 +13,21 @@
 class Ear {
 public:
     ~Ear() { stop(); }
-    void start(); // Apple Music or AM Player, whichever sounds
+    void start(); // the music program that sounds (Players.h)
     void stop();
     Features take(); // the numbers now; a beat is given once
+    // The strength of the bass (band 0), the mids (1) or the highs (2) of the last n hundredths of a second, oldest first, and
+    // when the last one sounded (seconds of the performance counter, as Windows stamps the sound). Only for the easter egg, to
+    // keep its picture on the song; numbers only, kept in memory for 10 s and no longer. Fewer than n: not heard so long yet.
+    int lows(float* out, int n, double* lastAt, int band = 0);
     QString state();
+    void test(const float* mono, int frames, double start) { feed(mono, frames, start); } // --synctest: as if heard
 
 private:
     void run();
     bool listen(unsigned long pid);
-    void feed(const float* mono, int frames);
-    void hop(float low, float mid, float high, float all);
+    void feed(const float* mono, int frames, double start);
+    void hop(float low, float mid, float high, float all, double at);
     void say(const QString& s);
 
     std::thread thread_;
@@ -37,6 +42,10 @@ private:
     float long_ = 0;
     float dL_ = 0, dA_ = 0;
     float pL_ = 0, pM_ = 0, pH_ = 0, pA_ = 0;
+    static constexpr int kRing = 1000;
+    float ring_[3][kRing] = {};
+    int ringN_ = 0, ringHead_ = 0;
+    double ringAt_ = 0;
 };
 
 // The audio sessions of the music programs on the default output.

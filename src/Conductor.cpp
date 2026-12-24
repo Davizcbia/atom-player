@@ -1,4 +1,5 @@
 #include "Conductor.h"
+#include <chrono>
 #include <QColor>
 #include <algorithm>
 #include <cmath>
@@ -137,6 +138,23 @@ Scene Conductor::heavyOne() const
     }
     for (int k = 0; k < n; ++k) if (int(all[(heavy_ + k) % n]) != last) return all[(heavy_ + k) % n];
     return all[0];
+}
+
+void Conductor::next(int by)
+{
+    intro_ = 99; // by hand: the opening with the artist's mark is over
+    opened_ = false;
+    if (forced_ < 0 && by > 0 && anyPlace()) { another(); age_ = 0; enter(heavyOne()); return; } // as it would have gone on, only now
+    bool any = false;
+    for (int k = 0; k < kScenes; ++k) any |= may(Scene(k));
+    int k = int(scene_);
+    for (int i = 0; i < kScenes; ++i) {
+        k = (k + (by < 0 ? -1 : 1) + kScenes) % kScenes;
+        if (any ? may(Scene(k)) : (Scene(k) != Scene::Mark || logo_)) break;
+    }
+    if (forced_ >= 0) { force(k); return; } // held: the next one is held
+    age_ = 0;
+    enter(Scene(k));
 }
 
 void Conductor::another()
@@ -326,7 +344,8 @@ void Conductor::drop()
     // Another place, unless this one has only just come: then it goes off where it stands.
     const bool stays = isBig(scene_) && scene_ != Scene::Mark && age_ < (scene_ == Scene::Screens ? 22 : 10); // the screens need longer to unfold
     if (scene_ == Scene::Screens && (stays || forced_ >= 0)) wall_.drop();
-    if (forced_ < 0 && !stays && anyPlace()) { if (isBig(scene_)) another(); enter(heavyOne()); }
+    if (egg_) eggHeard_ = true; // the easter egg goes by its own clock (running)
+    if (forced_ < 0 && !egg_ && !stays && anyPlace()) { if (isBig(scene_)) another(); enter(heavyOne()); }
     if (scene_ == Scene::Feathers) ringNow_ = true;
     if (scene_ == Scene::Rope) { curled_ = false; curl_ = 0; ropeBeats_ = 0; sinceTorn_ = 9; }
     if (scene_ == Scene::Galaxy) { twinsOut_ = twinsLoud_ = true; twinsClock_ = look.shape == 23 && look.world > 0.5f ? 0 : -0.25; sinceLit_ = 0; } // they go off with it
@@ -961,7 +980,7 @@ void Conductor::step(double dt, const Features& heard)
 
     const float enough = gentle ? 0.55f : 0.66f; // how loud it is when a place may come
     if (scene_ == Scene::Mark && !logo_) enter(Scene::Form); // asked for the mark, and there is none
-    if (forced_ < 0 && !dark_) {
+    if (forced_ < 0 && !dark_ && !egg_) {
         const bool isHeavy = isBig(scene_), places = anyPlace(), quiet = may(Scene::Form) || may(Scene::Drift) || !places;
         if (intro_ < 6 && may(Scene::Mark)) { // the show opens with the artist's mark, which then comes apart
             intro_ += dt;
@@ -1113,16 +1132,17 @@ void Conductor::step(double dt, const Features& heard)
     look.even = towards(look.even, to.even, dt, 0.2);
     look.threads = towards(look.threads, to.threads, dt, 0.15);
     // Another shape: the old one goes out, then the new one is put together.
-    if (const int shape = shapeOf(scene_); shape && shape != look.shape && world > 0) {
+    // Gently both ways (2026-12-20: it used to vanish in a tenth of a second with hard music and pop up again).
+    if (const int shape = egg_ ? 33 : shapeOf(scene_); shape && shape != look.shape && world > 0) {
         world = 0;
-        if (look.world < 0.0035f || look.own < 0.3f) { look.shape = shape; look.worldAge = 0; }
+        if (look.world < 0.02f || look.own < 0.3f) { look.shape = shape; look.worldAge = 0; }
     }
     look.worldAge = look.world < 0.004f ? 0 : look.worldAge + float(dt);
     if (cut_ >= 0) world = 0; // the old place goes first; the subject stands alone for a moment
-    look.world = towards(look.world, world, dt, world > look.world ? (!manner.cuts ? 2.2 : grows(scene_) ? 1.3 : 0.35) : manner.cuts ? 0.10 : 0.4);
+    look.world = towards(look.world, world, dt, world > look.world ? (!manner.cuts ? 2.2 : grows(scene_) ? 1.3 : 0.7) : manner.cuts ? 0.24 : 0.4);
     if (cut_ >= 0) {
         cut_ += dt;
-        if (cut_ > (manner.cuts ? 0.28 : 0.4)) black_ = towards(black_, 1, dt, manner.cuts ? 0.04 : 0.3);
+        if (cut_ > (manner.cuts ? 0.28 : 0.4)) black_ = towards(black_, 1, dt, manner.cuts ? 0.09 : 0.3);
         if (cut_ > (manner.cuts ? 0.5 : 1.9) && !shown_) { // in the black: everything takes its new place unseen
             shown_ = true;
             enter(next_);
@@ -1135,21 +1155,20 @@ void Conductor::step(double dt, const Features& heard)
             slowly_ = 1;
         }
         if (shown_ && manner.cuts && cut_ > 0.75 && (f.hit > 0.45f || cut_ > 1.5)) { // there it is, with the beat
-            cut_ = -1;
-            black_ = 0;
-            look.world = shapeOf(scene_) ? (grows(scene_) ? 0.12f : 0.9f) : 0.f;
-            accent_ = grows(scene_) ? 0.8f : 1.3f;
+            cut_ = -1; // the black goes in a quarter of a second, the new place grows out of it (it used to be there at once)
+            look.world = shapeOf(scene_) ? (grows(scene_) ? 0.12f : 0.35f) : 0.f;
+            accent_ = grows(scene_) ? 0.8f : 1.1f;
             sinceAccent_ = 0;
             duckNext_ = 0;
             white_ = std::max(white_, 0.5f);
             punch_ = std::max(punch_, 0.3f);
         }
-    } else black_ = towards(black_, veil_ > 0 ? 1.f : 0.f, dt, veil_ > 0 ? 0.05 : slowly_ > 0 ? 0.9 : 0.22);
+    } else black_ = towards(black_, veil_ > 0 ? 1.f : 0.f, dt, veil_ > 0 ? 0.12 : slowly_ > 0 ? 0.9 : 0.22);
     slowly_ -= dt / 4;
     veil_ -= dt;
     if (look.world < 0.003f && world <= 0) look.world = 0;
     const float strands[] = {0, 60, 50, 190, 18, 34, 26, 1, 280, 420, 1, 15, 110, 2, 1, 1, 1, 12, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-    look.strands = strands[look.shape];
+    look.strands = look.shape < int(std::size(strands)) ? strands[look.shape] : 1.f;
     look.bass = towards(look.bass, f.bass, dt, 0.06);
     look.own = towards(look.own, own, dt, own > look.own ? 0.5 : 0.3);
     // A subject that takes up little of its cover stands there larger, with its feet on the ground (or hovers, if it has none).
@@ -1224,7 +1243,9 @@ void Conductor::step(double dt, const Features& heard)
         look.waves = (look.waves + 1) % 997;
         look.wave[0] = 0; look.wave[1] = isBig(scene_) ? f.hit : 0.75f * f.hit;
     }
-    if (build_ > 0.05f && corePulse_ > 0.99f) shake_ = std::max(shake_, 0.55f * build_); // and everything trembles more and more
+    // And everything trembles more and more, but only a little: the shake turns the view some 20 pixels to and fro eleven times
+    // a second, and with the trails that stay a moment every grain stood there twice, side by side, in stripes (2026-12-20).
+    if (build_ > 0.05f && corePulse_ > 0.99f) shake_ = std::max(shake_, 0.12f * build_);
     if (f.hit > 0 && !dark_) {
         ++hits_;
         const bool isHeavy = isBig(scene_);
@@ -1317,6 +1338,278 @@ void Conductor::step(double dt, const Features& heard)
     look.pitch = std::clamp(std::sin(t * 0.13f + 0.7f) * 0.045f + (scene_ == Scene::Sand || scene_ == Scene::Bowl || scene_ == Scene::Hole ? 0.05f : 0.f) + shake_ * 0.015f * std::sin(t * 83) + userPitch_, -0.40f, 0.40f);
     const float far = scene_ == Scene::Form ? 1.f : 1.06f;
     look.distance = towards(look.distance, 4.6f * far * userZoom_ - punch_ - 0.55f * build_, dt, 0.12); // a build draws us in
+    if (egg_) running(dt, f);
+}
+
+double filmRecAt(double u); // Film.cpp: Film::recAt
+namespace { constexpr double kFilmStart = 50.80; } // Film::kStart: the song's second where the recording begins
+
+double nowSeconds() // with Microsoft's library this is the performance counter, as the sound's time stamps are
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+double Conductor::eggSongAt(double wall) const { return songPlaying_ ? songAt_ + (wall - songWall_) : songAt_; }
+
+void Conductor::eggNudge(double ahead, double sure)
+{
+    if (sure < 0.35) return;
+    aheads_.push_back(ahead);
+    if (aheads_.size() > 7) aheads_.erase(aheads_.begin());
+    std::vector<double> v = aheads_;
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    const double mid = v[v.size() / 2];
+    ++nudges_;
+    // At first straight there; later only drawn towards it, so the picture never jumps while one looks.
+    if (nudges_ <= 3 || std::abs(mid - corr_) > 0.6) corr_ = mid;
+    else corr_ += (mid - corr_) * 0.25;
+}
+
+void Conductor::egg(bool on, double at, bool playing, double wall, double length)
+{
+    if (on && !egg_) {
+        egg_ = true;
+        eggFixed_ = eggHeard_ = false;
+        eggHold_ = 0;
+        eggDrops_ = 0;
+        eggOff_ = 610.8; // the start of the song is the white flash out of which the two worlds come
+        heard_ = std::max(at, 0.0);
+        show_ = eggOff_ + heard_;
+        eggPulse_ = flickAge_ = 9;
+        sweepAge_ = sinceEggDrop_ = 99;
+        songWall_ = -1;
+        bySound_ = false;
+        corr_ = 0;
+        nudges_ = 0;
+        aheads_.clear();
+        cut_ = -1;
+        dark_ = false;
+        intro_ = 99;
+        eggAge_ = 0;
+        opened_ = false;
+        veil_ = 0;
+        black_ = 0;
+        enter(Scene::Aurora); // its settings for the particles: only dust here
+        look.shape = 33;
+        look.world = 1;
+        look.worldAge = 0;
+    } else if (!on && egg_) {
+        egg_ = eggFixed_ = false;
+        look.world = 0;
+        look.film = 0;
+        age_ = 0;
+        enter(quietOne(false)); // and on as the music says
+    }
+    // What the player says: moved there (somebody moved it), or drawn towards it a little (it says it only now and then, a little late).
+    if (on && at >= 0) heard_ = std::abs(at - heard_) > 1.0 ? at : heard_ + (at - heard_) * 0.3;
+    if (on && at < 0 && bySound_ && songWall_ > 0 && wall > 0 && playing != songPlaying_) { // found by the sound: stands while paused
+        songAt_ = eggSongAt(wall); songWall_ = wall; songPlaying_ = playing;
+    }
+    if (on && at >= 0 && wall > 0) {
+        bySound_ = false;
+        if (songWall_ > 0 && std::abs(at - eggSongAt(wall)) > 1.5) { aheads_.clear(); nudges_ = 0; } // moved: what the sound said is old
+        songAt_ = at; songWall_ = wall; songPlaying_ = playing;
+        if (length > 1) songLength_ = length;
+    }
+}
+
+// The easter egg, frame by frame after the recording of ILLENIUM's show (watched without sound, only numbers kept).
+// The pictures themselves are in pane.frag and light.frag (egg...), which know the show's times; here only the clock and the
+// beats. Measured: in the first drop (11:51-12:36) everything lights up every 0.90 s, very evenly, and a great sweep of lines
+// comes about every 8.6 s; in the second (13:18-13:48) the rays flicker about every 0.27 s; the builds and the rest do not flash.
+void Conductor::running(double dt, const Features& f)
+{
+    auto smooth = [](double a, double b, double x) { const double t = std::clamp((x - a) / (b - a), 0.0, 1.0); return float(t * t * (3 - 2 * t)); };
+    const bool sounds = f.level > 3e-4f || eggFixed_;
+    if (sounds) heard_ += dt;
+    sinceEggDrop_ += dt;
+    eggBass_ = towards(eggBass_, f.bass, dt, 0.1);
+    if (eggFixed_) show_ += dt;
+    else if (songWall_ > 0) {
+        // The player says where the song is, the sound says how far off that is (eggNudge): the show's clock is the song's.
+        // The recording (Film) starts at the song's 50.80 s, which is the show's 672.5 (11:12.5).
+        show_ = eggSongAt(nowSeconds() + 0.012) + corr_ - kFilmStart + 672.5; // the picture is seen about a frame later
+    } else {
+        const double heard = heard_;
+        // A drop near where the show has one: the show is put there (the song may be cut a little otherwise than in the show).
+        const bool sudden = fast_ > 0.8f && slower_ < 0.55f && f.bass > 0.6f && f.hit > 0.4f;
+        if ((eggHeard_ || sudden) && sinceEggDrop_ > 10) {
+            const double here = heard + eggOff_;
+            if (eggDrops_ == 0 && here > 690 && here < 736) { eggOff_ = 711.0 - heard; eggDrops_ = 1; sinceEggDrop_ = 0; sweepAge_ = 4.5; }
+            else if (eggDrops_ <= 1 && here > 788 && here < 812) { eggOff_ = 798.0 - heard; eggDrops_ = 2; sinceEggDrop_ = 0; }
+        }
+        eggHeard_ = false;
+        double want = heard + eggOff_;
+        // Before a drop the build waits for it, 8 s at most: the show must not go off in the middle of a build.
+        const double wait = eggDrops_ == 0 ? 710.6 : eggDrops_ == 1 && want > 770 ? 797.6 : 1e9;
+        if (want > wait) {
+            eggHold_ += dt;
+            if (eggHold_ < 8) { eggOff_ = wait - heard; want = wait; }
+            else { ++eggDrops_; eggHold_ = 0; }
+        } else eggHold_ = 0;
+        show_ = want;
+    }
+    const double S = show_;
+    const bool drop1 = S >= 711 && S < 756, build2 = S >= 781 && S < 798, drop2 = S >= 798 && S < 828;
+    eggPulse_ += dt;
+    sweepAge_ += dt;
+    flickAge_ += dt;
+    const bool beat = eggFixed_ ? eggPulse_ >= 0.9 : f.sure > 0.5f ? f.onBeat && f.hit > 0.3f : f.hit > 0.5f;
+    if ((beat && eggPulse_ > 0.7) || ((drop1 || build2) && eggPulse_ > 1.8)) { // never faster than the show's 0.9 s; nothing heard: on by itself
+        eggPulse_ = 0;
+        pulseN_ = (pulseN_ + 1) % 997;
+        if (drop1 && sweepAge_ > 7.6) sweepAge_ = 0;
+    }
+    const bool flick = eggFixed_ ? flickAge_ >= 0.27 : f.hit > 0.25f && flickAge_ > 0.18;
+    if (flick || (drop2 && flickAge_ > 0.5)) { flickAge_ = 0; flickN_ = (flickN_ + 1) % 997; }
+
+    look.shape = 33;
+    look.world = 1;
+    look.own = 1;
+    look.ghost = 1; // nobody stands there: the worlds are what one looks at
+    look.sign = 0;
+    look.core = look.build = look.melt = look.solid = 0;
+    look.dim = 0;
+    look.bright = 1;
+    look.flash = look.white = 0;
+    look.split = 0.0006f;
+    look.trail = 0.006f;
+    look.yaw = look.pitch = 0; // what is drawn flat (pane.frag) and the grains (sim.comp) must lie on one another
+    look.distance = 4.6f;
+    // Blue all through, as in the show; the rays of the second drop turn rose and peach towards its end.
+    const float pink = 0.20f + 0.80f * smooth(809.0, 814.5, S); // some orange and rose from the start, nearly all of it at the end
+    look.palette[0] = QVector3D(0.10f, 0.36f, 1.f);
+    look.palette[1] = QVector3D(0.70f, 0.85f, 1.f);
+    look.palette[2] = QVector3D(0.55f, 0.50f, 1.f);
+    look.tintColor = look.palette[0];
+    look.hotColor = look.palette[1];
+    look.egg[0] = float(S);
+    look.egg[1] = float(eggPulse_);
+    look.egg[2] = float(pulseN_);
+    look.egg[3] = float(sweepAge_);
+    look.egg[4] = float(flickAge_);
+    look.egg[5] = float(flickN_);
+    look.egg[6] = eggBass_;
+    look.egg[7] = pink;
+    // The recorded part: the film over all of it (Film.h), in over the eclipse, out at the song's end.
+    const double ft = filmRecAt(S - 672.5); // the song's time to the recording's (they are a few ms apart in places)
+    look.filmAt = ft;
+    eggAge_ += dt;
+    look.film = smooth(0.0, 0.6, eggAge_); // the film draws all of the song (before the recording: as YouTube has it)
+    const double end = (songLength_ > 1 ? songLength_ : 222.14) - kFilmStart;
+    look.filmFade = 1.f - smooth(end - 3.0, end - 0.3, ft);
+
+    // Where the earth and the moon are, how large, and where their light comes from: measured on frames of the recording
+    // (half the window's height is 1; x to the right, y up; light: z towards us). See pane.frag for what is drawn with them.
+    static const float earthA[][8] = { // time, x, y, radius, light x y z, how bright
+        {612.0f, -1.10f, -0.56f, 0.96f, 0.45f, 0.80f, 0.40f, 0.62f}, {622.0f, -1.05f, -0.55f, 0.96f, 0.45f, 0.80f, 0.40f, 0.62f},
+        {625.0f, -0.90f, -0.48f, 0.90f, 0.55f, 0.70f, 0.40f, 0.70f}, {628.0f, -0.57f, -0.04f, 0.60f, 0.85f, 0.35f, 0.40f, 0.95f},
+        {631.0f, -0.32f, 0.06f, 0.41f, 0.80f, 0.45f, 0.40f, 1.15f}, {635.0f, 0.18f, 0.06f, 0.355f, 0.92f, 0.05f, 0.38f, 1.15f},
+        {638.0f, 1.17f, -0.14f, 0.41f, 0.85f, 0.00f, 0.50f, 1.0f}, {641.0f, 0.68f, -0.56f, 0.675f, -0.30f, 0.40f, 0.85f, 1.0f},
+        {644.0f, -0.60f, -0.66f, 0.765f, 0.0f, 0.30f, 0.95f, 1.05f}, {646.0f, -0.62f, -0.28f, 0.515f, 0.0f, 0.20f, 0.98f, 1.05f},
+        {649.0f, -0.25f, -0.11f, 0.355f, 0.0f, 0.10f, 1.0f, 1.2f}, {652.0f, -0.10f, -0.08f, 0.40f, 0.0f, 0.10f, 1.0f, 1.25f},
+        {654.5f, -0.02f, -0.12f, 0.40f, 0.0f, 0.10f, 1.0f, 1.25f}, {656.0f, 0.0f, -0.12f, 0.39f, 0.0f, 0.10f, 1.0f, 1.0f}};
+    static const float earthB[][8] = {
+        {683.0f, 0.0f, -1.40f, 0.675f, 0.0f, 0.50f, 0.85f, 1.3f}, {687.5f, 0.0f, -1.00f, 0.675f, 0.0f, 0.50f, 0.85f, 1.3f},
+        {694.5f, 0.0f, -1.03f, 0.71f, 0.0f, 0.50f, 0.85f, 1.3f}, {702.5f, 0.0f, -1.18f, 0.92f, 0.0f, 0.45f, 0.88f, 1.3f},
+        {709.5f, -0.05f, -1.15f, 1.07f, -0.10f, 0.40f, 0.90f, 1.3f}, {712.5f, -0.28f, -1.42f, 1.28f, -0.40f, 0.45f, 0.80f, 1.25f},
+        {719.0f, -0.60f, -1.68f, 1.42f, -0.50f, 0.45f, 0.74f, 1.25f}, {722.5f, -0.71f, -1.75f, 1.45f, -0.50f, 0.45f, 0.74f, 1.25f},
+        {727.0f, -0.89f, -1.76f, 1.50f, -0.50f, 0.45f, 0.74f, 1.25f}, {730.5f, -1.07f, -1.70f, 1.50f, -0.50f, 0.45f, 0.74f, 1.25f},
+        {734.5f, -1.30f, -1.45f, 1.70f, -0.50f, 0.45f, 0.74f, 1.25f}, {738.5f, -1.40f, -1.10f, 1.75f, -0.50f, 0.45f, 0.74f, 1.25f},
+        {748.5f, -1.71f, -0.10f, 1.96f, -0.50f, 0.45f, 0.74f, 1.3f}, {754.5f, -1.80f, -0.20f, 2.05f, -0.50f, 0.45f, 0.74f, 1.4f},
+        {760.5f, -2.55f, -0.10f, 2.80f, -0.45f, 0.40f, 0.80f, 2.3f}, {768.5f, -2.47f, 0.20f, 3.00f, -0.40f, 0.35f, 0.85f, 2.6f},
+        {776.5f, -2.20f, 0.60f, 2.95f, -0.20f, 0.20f, 0.95f, 2.6f}, {780.5f, -1.70f, 0.70f, 3.00f, 0.0f, 0.0f, 1.0f, 2.0f},
+        {783.5f, -1.75f, 1.05f, 2.80f, 0.60f, -0.50f, -0.62f, 1.0f}, {792.0f, -1.20f, 2.30f, 3.30f, 0.50f, -0.60f, -0.62f, 1.0f},
+        {796.5f, -1.30f, 2.60f, 3.60f, 0.35f, -0.70f, -0.62f, 1.0f}, {798.0f, -1.00f, 3.30f, 3.97f, 0.15f, -0.75f, -0.64f, 1.0f},
+        {802.5f, -1.20f, 4.00f, 4.90f, 0.10f, -0.77f, -0.63f, 1.0f}, {806.5f, -0.50f, 5.00f, 5.90f, 0.05f, -0.78f, -0.62f, 1.0f},
+        {813.5f, -0.30f, 6.40f, 7.06f, 0.0f, -0.78f, -0.62f, 1.0f}, {820.0f, 0.0f, 6.40f, 7.00f, 0.0f, -0.78f, -0.62f, 1.0f},
+        {826.5f, 0.0f, 6.30f, 7.04f, 0.0f, -0.78f, -0.62f, 1.0f}, {853.0f, 0.0f, 6.30f, 7.04f, 0.0f, -0.78f, -0.62f, 1.0f}};
+    static const float moon[][8] = {
+        {612.0f, 1.17f, -0.24f, 1.070f, -0.37f, 0.34f, -0.86f, 1}, {622.0f, 1.25f, -0.26f, 1.070f, -0.37f, 0.34f, -0.86f, 1},
+        {625.0f, 1.10f, -0.50f, 1.100f, -0.25f, 0.40f, -0.86f, 1}, {628.0f, 0.60f, -0.95f, 1.170f, 0.00f, 0.48f, -0.86f, 1},
+        {631.0f, 0.55f, -1.05f, 1.280f, 0.00f, 0.48f, -0.86f, 1}, {633.0f, 0.10f, -0.90f, 1.050f, -0.09f, 0.48f, -0.86f, 1},
+        {635.0f, -0.43f, -0.50f, 0.760f, -0.19f, 0.46f, -0.86f, 1}, {638.0f, -0.75f, -0.40f, 0.500f, -0.12f, 0.46f, -0.86f, 1},
+        {641.0f, -0.55f, -0.08f, 0.250f, 0.00f, 0.50f, -0.86f, 1}, {644.0f, 0.04f, 0.20f, 0.210f, 0.00f, 0.50f, -0.86f, 1},
+        {646.0f, 0.50f, 0.04f, 0.250f, -0.37f, 0.31f, -0.86f, 1}, {649.0f, 0.57f, -0.06f, 0.410f, -0.12f, 0.46f, -0.86f, 1},
+        {652.0f, 0.12f, -0.12f, 0.410f, 0.19f, 0.43f, -0.86f, 1}, {654.5f, 0.0f, -0.12f, 0.415f, 0.20f, 0.70f, -0.70f, 0.6f},
+        {656.0f, 0.0f, -0.12f, 0.41f, 0.0f, 0.50f, -0.87f, 0}, {658.0f, 0.03f, -0.18f, 0.415f, 0.0f, 0.50f, -0.87f, 0},
+        {661.0f, 0.03f, -0.26f, 0.42f, 0.0f, 0.50f, -0.87f, 0}, {663.0f, 0.0f, -0.30f, 0.44f, 0.0f, 0.50f, -0.87f, 0},
+        {666.0f, 0.03f, -0.38f, 0.45f, 0.0f, 0.50f, -0.87f, 0}, {670.0f, 0.03f, -0.44f, 0.47f, 0.0f, 0.50f, -0.87f, 0},
+        {676.0f, 0.03f, -0.47f, 0.49f, 0.0f, 0.50f, -0.87f, 0}, {680.5f, 0.03f, -0.62f, 0.48f, 0.0f, 0.50f, -0.87f, 0},
+        {681.8f, 0.03f, -0.64f, 0.50f, 0.0f, 0.50f, -0.87f, 0}, {683.0f, -0.05f, -0.22f, 0.70f, 0.0f, 0.50f, -0.87f, 0},
+        {684.5f, 0.0f, -0.14f, 0.72f, 0.0f, 0.0f, -1.0f, 0}, {687.5f, -0.05f, 0.16f, 0.72f, 0.0f, -0.50f, -0.87f, 0},
+        {690.5f, 0.0f, 0.10f, 0.72f, 0.0f, -0.45f, -0.89f, 0.5f}, {694.5f, 0.0f, 0.48f, 0.70f, 0.0f, -0.45f, -0.89f, 1},
+        {702.5f, 0.04f, 0.82f, 0.72f, 0.0f, -0.45f, -0.89f, 1}, {709.5f, 0.21f, 1.20f, 0.76f, 0.0f, -0.45f, -0.89f, 1},
+        {716.0f, 0.50f, 2.30f, 0.90f, 0.0f, -0.45f, -0.89f, 1}};
+    static const float sun[][3] = {{653.0f, 0, 0.05f}, {654.5f, 0.7f, 0.10f}, {656.0f, 1.0f, 0.30f}, {658.0f, 1.0f, 0.45f}, {661.0f, 0.95f, 0.35f}, {666.0f, 0.95f, 0.35f}, {670.0f, 1.0f, 0.50f},
+        {676.0f, 1.1f, 0.60f}, {682.0f, 1.15f, 0.62f}, {683.4f, 1.15f, 0.62f}, {684.2f, 1.1f, 0.30f}, {685.5f, 0.35f, 0.15f}, {687.0f, 0, 0.1f}}; // the ring: how strong, how long its rays
+    static const float air[][3] = {{612.0f, 0.45f, 0.25f}, {626.0f, 0.45f, 0.20f}, {632.0f, 0.50f, 0.15f}, {640.0f, 0.50f, 0.15f}, {644.0f, 0.60f, 0.35f}, {650.0f, 0.50f, 0.35f}, {654.0f, 0.15f, 0.35f},
+        {656.0f, 0.05f, 0.35f}, {683.0f, 0.05f, 0.35f}, {685.0f, 0.90f, 0.50f}, {690.0f, 0.80f, 0.50f}, {700.0f, 0.45f, 0.50f}, {711.0f, 0.40f, 0.45f}, {713.0f, 0.22f, 0.10f}, {766.0f, 0.12f, 0.08f},
+        {776.0f, 0.15f, 0.20f}, {780.0f, 0.12f, 0.30f}, {784.0f, 0.03f, 0.20f}, {798.0f, 0.04f, 0.2f}, {830.0f, 0.08f, 0.2f}, {852.0f, 0, 0.2f}}; // the glow in the air around what is lit; how washed out the earth is
+    static const float neckAt[][3] = {{711.0f, 60, 1.45f}, {716.0f, 55, 1.45f}, {720.0f, 48, 1.50f}, {724.0f, 32, 1.60f}, {730.0f, 18, 1.90f}, {738.0f, 8, 2.60f}, {756.0f, 5, 2.90f}}; // the neck of the lines: degrees up from the right, how far from the earth's middle (in its radius)
+    static const float raysAt[][3] = {{798.0f, 0.0f, -0.68f}, {830.0f, 0.0f, -0.68f}}; // where the rays run out from: the middle, low
+    auto through = [](const float* k, int n, int wide, double at, float* out) { // smoothly through its marks; standing before the first and after the last
+        auto row = [&](int i, int c) { return k[i * wide + c]; };
+        const float t = float(at);
+        if (t <= row(0, 0) || n < 2) { for (int c = 1; c < wide; ++c) out[c - 1] = row(0, c); return; }
+        if (t >= row(n - 1, 0)) { for (int c = 1; c < wide; ++c) out[c - 1] = row(n - 1, c); return; }
+        int i = 0;
+        while (i + 2 < n && t >= row(i + 1, 0)) ++i;
+        const float t0 = row(i, 0), t1 = row(i + 1, 0), h = t1 - t0, x = (t - t0) / h, x2 = x * x, x3 = x2 * x;
+        for (int c = 1; c < wide; ++c) {
+            const float p0 = row(i, c), p1 = row(i + 1, c);
+            const float m0 = i > 0 ? (p1 - row(i - 1, c)) / (t1 - row(i - 1, 0)) : (p1 - p0) / h, m1 = i + 2 < n ? (row(i + 2, c) - p0) / (row(i + 2, 0) - t0) : (p1 - p0) / h;
+            out[c - 1] = (2 * x3 - 3 * x2 + 1) * p0 + (x3 - 2 * x2 + x) * h * m0 + (-2 * x3 + 3 * x2) * p1 + (x3 - x2) * h * m1;
+        }
+    };
+#define ALONG(table, out) through(&table[0][0], int(std::size(table)), int(std::size(table[0])), S, out)
+    float e[7], m[7], ring[2], haze[2], at[2];
+    ALONG(moon, m);
+    { // Into the eclipse, the moon goes to where the recording has it (Film, 470, 424 and 126 of 960), which takes over at 658.5
+        const float k = 2 * std::min(aspect_, 1.f / 0.5625f), f = smooth(650.0, 657.0, S); // the film's units (its width 1) in half heights
+        const float to[3] = {(470.f / 960 - 0.5f) * k, -(424.f / 960 - 0.28125f) * k, 126.f / 960 * k};
+        for (int c = 0; c < 3; ++c) m[c] += (to[c] - m[c]) * f;
+    }
+    if (S < 656) ALONG(earthA, e);
+    else if (S >= 683.0) ALONG(earthB, e);
+    else { for (int k = 0; k < 7; ++k) e[k] = m[k]; e[2] *= 0.95f; e[3] = 0; e[4] = 0.1f; e[5] = 1; e[6] = 1; } // behind the moon: it is the light of the ring
+    ALONG(sun, ring);
+    ALONG(air, haze);
+    for (auto& n : look.node) for (float& v : n) v = 0;
+    for (auto& n : look.lamp) for (float& v : n) v = 0;
+    auto put = [](float* to, float a, float b, float c, float d) { to[0] = a; to[1] = b; to[2] = c; to[3] = d; };
+    const float night = smooth(780.0, 783.0, S), gone = 1 - smooth(848.5, 852.2, S);
+    put(look.node[0], e[0], e[1], std::max(e[2], 0.05f), e[6]);
+    put(look.lamp[0], e[3], e[4], e[5], haze[1]);
+    put(look.node[1], 1.9f + 0.012f * float(S - 610), 0.40f, -0.30f, night);
+    put(look.node[2], m[0], m[1], std::max(m[2], 0.05f), std::max(m[6], 0.f));
+    put(look.lamp[2], m[3], m[4], m[5], 1 - smooth(710.9, 711.2, S)); // with the drop the moon is gone
+    put(look.node[3], 0.3f + 0.004f * float(S - 610), 0.10f, 0.20f, 0);
+    put(look.node[4], std::max(ring[0], 0.f), std::max(ring[1], 0.02f), 0, 0);
+    // The glow: around the earth while it is small, else at the part of its edge that is nearest to the middle of the window.
+    const bool eclipse = S >= 655 && S < 683.5;
+    float gx = eclipse ? m[0] : e[0], gy = eclipse ? m[1] : e[1];
+    const float gr = eclipse ? m[2] : e[2], far = std::sqrt(gx * gx + gy * gy);
+    if (gr > 1.0f) { const float k = far > 1e-3f ? std::max(0.f, far - gr) / far : 0.f; gx *= k; gy *= k; }
+    put(look.node[6], gx, gy, 1.0f + 1.3f * std::min(gr, 1.2f), std::max(haze[0], 0.f) * gone);
+    ALONG(raysAt, at);
+    const float rays = smooth(798.0, 798.3, S) * (1 - 0.72f * smooth(825.5, 828, S)) * (1 - smooth(828, 830.5, S));
+    put(look.node[7], rays, at[0], at[1], smooth(808, 810, S) * (1 - 0.7f * smooth(813, 816, S)));
+    const float black = smooth(811.0, 811.2, S) * (1 - smooth(812.5, 812.7, S));
+    // The second build: bursts of rays fall towards the earth's edge, as in the recording (there at 1:51.5, 1:54, 1:56.5, 1:59.5, 2:02, 2:03).
+    static const double bursts[] = {783.8, 786.4, 789.0, 791.8, 794.3, 795.3, 826.4, 827.3, 828.2}; // the last four: what is left of the rays after the second drop
+    int burst = -1;
+    for (int k = 0; k < int(std::size(bursts)); ++k) if (S >= bursts[k]) burst = k;
+    const double fromStart = songWall_ > 0 ? std::max(0.0, S - 621.7) : S - 610.8; // the song starts with the white flash; the show had 11 s before it
+    put(look.node[8], 1 - smooth(0.0, 2.8, fromStart), black, gone, burst >= 0 ? float(S - bursts[burst]) : 9.f);
+    put(look.node[9], float(burst < 6 ? burst : 10 + 2 * (burst - 6)), float(S - 811.05), smooth(826, 832, S) * gone, 0); // z: the white light at the earth's edge at the end
+    // The lines of the first drop (sim.comp): loops that all go through one point; rings around another; rings around the earth.
+    // The lines of the first drop (sim.comp): shells like an hourglass over the earth. Its neck sways for a while.
+    ALONG(neckAt, at);
+    const float sway = 1 - smooth(720, 726, S), turn = (at[0] + 5 * sway * float(std::sin(0.9 * (S - 711)))) * 0.0174533f, out = at[1] * (1 + 0.06f * sway * float(std::sin(1.3 * (S - 711))));
+    put(look.lamp[4], e[0] + e[2] * out * std::cos(turn), e[1] + e[2] * out * std::sin(turn), 0, smooth(711.0, 711.25, S) * (1 - smooth(753.5, 756.3, S)));
+    put(look.lamp[5], 1.06f + 1.35f * smooth(717, 729, S), 0.85f - 0.70f * smooth(722, 734, S), 1 - smooth(724, 730, S), 1 + 0.9f * smooth(720, 736, S)); // how far out the outermost shell is (one at first, many later); how far behind the earth the neck lies; the funnel; how broad the strokes are
+#undef ALONG
 }
 
 // Four plain patterns, in parts of eight bars: quiet, full, full, a break, full.

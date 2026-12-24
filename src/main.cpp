@@ -16,6 +16,10 @@
 #include "Stage.h"
 #include "Panel.h"
 #include "Icon.h"
+#include "Desk.h"
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
 #include <cstring>
 #include <QColorSpace>
 #include <QCoreApplication>
@@ -26,6 +30,8 @@
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QKeyEvent>
+#include <QKeySequence>
+#include <QProcess>
 #include <QMimeData>
 #include <QPlatformSurfaceEvent>
 #include <QRandomGenerator>
@@ -73,7 +79,9 @@ struct Options {
     int count = 600000, scene = -1;
     double swap = 0;
     bool quiet = false, hidden = false, fake = false;
+    bool desk = false;         // --wallpaper: starts as the desktop's picture (Desk)
     double exitAfter = 0;
+    bool floats = false;       // --floats: with --screen, the numbers themselves as they go to the screen (16 bit floating point RGBA) beside each picture
     QStringList screens;       // --screen hdr:1000:200:250:0.98 (see pretendDisplay): as if on such a screen; in a window several, with commas: each for a second
     QString settings;          // --settings <file>: for tests; they never touch the window's own
     QString themeKey;          // --theme-key <key>: where it is written whether Windows is dark (tests)
@@ -88,8 +96,31 @@ struct Options {
     std::vector<Features> levels; // one a second, see --levels
     std::vector<std::pair<double, Features>> strokes; // and every drum of it, with its time
     float zoom = 1;
+    double egg = -1; // --egg 640: pictures of the easter egg from that second of the show's recording (Conductor::eggTest)
+    QString sync; double syncFrom = 0, syncFor = 30, syncLie = 0; // --synctest <48 kHz mono float32 song> --from s --for s --lie ms
     QString unknown; // a mistyped option must not open a window on somebody's screen
 };
+
+// The song of the easter egg: ILLENIUM, Zeds Dead & Mako, "I'll Come Runnin'" (ODYSSEY, 2026, about 3:42), the original only.
+// Any apostrophe, any case, "Runnin'" or "Running"; ILLENIUM among the artists; nothing after the name but "(feat. …)" or
+// "(with …)": no remix, live, acoustic, VIP, edit, sped-up … And if the player tells the length, 3:20 to 4:05 (the show's own
+// recording, a live set or a medley called the same is not it).
+bool isEgg(const Song& s)
+{
+    auto bare = [](const QString& x) { QString o; for (const QChar c : x.toLower()) if (c.isLetterOrNumber()) o += c; return o; };
+    if (!bare(s.artist).contains(QLatin1String("illenium"))) return false;
+    QString t = s.title.toLower();
+    t.replace(QRegularExpression(QStringLiteral(R"([\(\[]\s*(feat\.?|ft\.?|featuring|with)\s[^\)\]]*[\)\]])")), QString()); // who sings is no version
+    t.replace(QRegularExpression(QStringLiteral(R"(\s(feat\.?|ft\.?|featuring)\s.*$)")), QString());
+    const QString name = bare(t);
+    if (name != QLatin1String("illcomerunnin") && name != QLatin1String("illcomerunning")) return false; // anything more is another version
+    if (s.length > 1 && (s.length < 200 || s.length > 245)) return false;
+    return true;
+}
+
+// Which easter egg a song has: 0 I'll Come Runnin', -1 none.
+int eggOf(const Song& s) { return isEgg(s) ? 0 : -1; }
+const char* eggName(int) { return "I'll Come Running"; }
 
 Options parse(const QStringList& args)
 {
@@ -98,6 +129,10 @@ Options parse(const QStringList& args)
         const QString a = args[i];
         auto next = [&] { return i + 1 < args.size() ? args[++i] : QString(); };
         if (a == "--shot") o.shot = next();
+        else if (a == "--synctest") o.sync = next();
+        else if (a == "--from") o.syncFrom = next().toDouble();
+        else if (a == "--for") o.syncFor = next().toDouble();
+        else if (a == "--lie") o.syncLie = next().toDouble();
         else if (a == "--dump") o.dump = next();
         else if (a == "--artist") o.artist = next(); // whose pictures these are: looks in the logos folder as it does for a song
         else if (a == "--title") o.title = next();
@@ -116,9 +151,11 @@ Options parse(const QStringList& args)
         else if (a == "--wheel") o.wheel = next().toDouble();
         else if (a == "--point") { const auto p = next().split(','); if (p.size() == 2) o.point = QPointF(p[0].toDouble(), p[1].toDouble()); }
         else if (a == "--bench") o.bench = next().split(',', Qt::SkipEmptyParts);
+        else if (a == "--floats") o.floats = true;
         else if (a == "--screen") o.screens = next().split(',', Qt::SkipEmptyParts);
         else if (a == "--swap") o.swap = next().toDouble();
         else if (a == "--quiet") o.quiet = true;
+        else if (a == "--egg") o.egg = next().toDouble();
         else if (a == "--fake") o.fake = true; // the made-up song even in a window
         else if (a == "--live") o.live = true; // --shot with the real music, at its own pace
         else if (a == "--levels") { // a song heard before, from the numbers --live wrote down: no music needed
@@ -136,6 +173,7 @@ Options parse(const QStringList& args)
                 }
         }
         else if (a == "--kind" || a == "--music") { const QString s = next(); for (int k = 0; k < 4; ++k) if (s == kindName(Kind(k))) (a == "--kind" ? o.kind : o.music) = k; }
+        else if (a == "--wallpaper") o.desk = true;
         else if (a == "--hidden") o.hidden = true;        // tests: the window off the screen, never focused
         else if (a == "--exit-after") o.exitAfter = next().toDouble();
         else if (a == "--scene") { const QString s = next(); for (int k = 0; k < kScenes; ++k) if (s == sceneName(Scene(k))) o.scene = k; }
@@ -152,6 +190,35 @@ QString modelPath()
 {
     const QString near = QCoreApplication::applicationDirPath() + "/models/depth-anything-v2-small.onnx";
     return QFileInfo::exists(near) ? near : QStringLiteral(ATOM_ROOT "/models/depth-anything-v2-small.onnx");
+}
+
+// The easter egg's earth and moon: NASA's Blue Marble with Solar System Scope's clouds, NASA's moon (LRO) with its heights.
+// Read only when that song comes. false: the files are not there.
+QString filmFile() // the easter egg's film part (Film.h): next to the program, else where it is made
+{
+    const QString near = QCoreApplication::applicationDirPath() + "/egg/comerunnin.bin";
+    return QFileInfo::exists(near) ? near : QStringLiteral(ATOM_ROOT "/egg/comerunnin.bin");
+}
+
+bool readWorlds(QImage* earth, QImage* moon)
+{
+    auto file = [](const char* name) {
+        const QString near = QCoreApplication::applicationDirPath() + "/textures/" + QLatin1String(name);
+        return QFileInfo::exists(near) ? near : QStringLiteral(ATOM_ROOT "/textures/") + QLatin1String(name);
+    };
+    auto with = [&](const char* colour, const char* fourth, QImage* out) {
+        QImage c = QImage(file(colour)).convertToFormat(QImage::Format_RGBA8888);
+        const QImage a = QImage(file(fourth)).convertToFormat(QImage::Format_Grayscale8).scaled(c.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        if (c.isNull() || a.isNull()) return false;
+        for (int y = 0; y < c.height(); ++y) {
+            uchar* to = c.scanLine(y);
+            const uchar* from = a.constScanLine(y);
+            for (int x = 0; x < c.width(); ++x) to[x * 4 + 3] = from[x];
+        }
+        *out = c;
+        return true;
+    };
+    return with("earth.jpg", "clouds.jpg", earth) && with("moon.jpg", "moonheight.jpg", moon);
 }
 
 QImage readPicture(const QString& path)
@@ -213,7 +280,7 @@ struct Show {
     int picture = -1;
     double sinceSwap = 0, clock = 0;
     quint32 covers = 0;
-    bool told_ = false;
+    bool told_ = false, worldsAsked_ = false;
     Kind kind_ = Kind::Band;
     Display display;
 
@@ -348,6 +415,9 @@ struct Show {
         f.bpm = beat_[0]; f.sure = beat_[1]; f.deep = 0.6f;
         return f;
     }
+    double syncAge_ = 0, lastFound_ = -9, lastFoundAt_ = 0;
+    const float sounding_ = qEnvironmentVariableIsSet("ATOM_EAR") ? 1e-7f : 3e-4f; // what counts as sounding (tests play it all but silent)
+    int syncSaid_ = 0, agree_ = 0, misses_ = 0, locSaid_ = 0;
     void step(QRhiCommandBuffer* cb, QRhiRenderTarget* rt, double dt)
     {
         if (!told_) { told_ = true; if (options.kind >= 0) conductor.forceKind(options.kind); if (options.music >= 0) synth.play(Kind(options.music)); conductor.orbit(0, 0, options.zoom); }
@@ -355,6 +425,49 @@ struct Show {
         last = !options.levels.empty() ? remembered(dt) : options.quiet ? Features{} : listening ? ear.take() : synth.next(dt);
         beats += last.hit > 0;
         conductor.step(dt, last);
+        // The easter egg keeps to the song: every half second the bass of the last 6 s against the song's own (Film::match).
+        const SongSound& sound = stage.film();
+        if (conductor.egging() && listening && sound.ready() && (syncAge_ += dt) > 0.5) {
+            syncAge_ = 0;
+            static float bands[3][600];
+            const float* live[3] = {bands[0], bands[1], bands[2]};
+            double at = 0;
+            int n = ear.lows(bands[0], 600, &at);
+            if (n < 600 && n >= 300) n = ear.lows(bands[0], 300, &at); // at first 3 s are enough
+            for (int c = 1; c < 3 && n >= 300; ++c) { double a2 = 0; if (ear.lows(bands[c], n, &a2, c) != n || a2 != at) n = 0; } // the same moments
+            if (!conductor.eggKnows()) { // the player does not say where it is: the sound is looked for in the whole song
+                double sure = 0;
+                const double p = n >= 600 && nowSeconds() - at < 0.3 && last.level > sounding_ ? sound.locate(live, 3, n, conductor.eggHeard(), &sure) : -1;
+                if (++locSaid_ % 4 == 0) say(QStringLiteral("egg: looking by its sound: %1 s, sure %2 (%3 heard)").arg(p, 0, 'f', 2).arg(sure, 0, 'f', 2).arg(n));
+                if (p >= 0 && sure > 0.5) {
+                    agree_ = std::abs(p - (lastFound_ + (at - lastFoundAt_))) < 0.08 ? agree_ + 1 : 1;
+                    lastFound_ = p; lastFoundAt_ = at;
+                    if (agree_ >= 2) { conductor.eggFound(p, at); say(QStringLiteral("egg: the player does not say where the song is; its sound says %1 s (sure %2)").arg(p, 0, 'f', 2).arg(sure, 0, 'f', 2)); }
+                } else agree_ = 0;
+                n = 0;
+            }
+            if (n >= 300 && nowSeconds() - at < 0.3) {
+                double sure = 0;
+                const double song = conductor.eggSongAt(at), ahead = sound.match(live, 3, n, song, &sure);
+                conductor.eggNudge(ahead, sure);
+                if (conductor.eggBySound()) { // kept by the sound alone: lost for 4 s while it sounds, it was moved
+                    misses_ = sure < 0.35 && last.level > sounding_ ? misses_ + 1 : 0;
+                    if (misses_ >= 8) { misses_ = 0; conductor.eggForget(); say(QStringLiteral("egg: the sound no longer fits, looking again")); }
+                }
+                if ((syncSaid_ += 1) >= 10) { syncSaid_ = 0; say(QStringLiteral("egg: song %1 s, the sound says %2%3 ms (sure %4), kept %5%6 ms").arg(song, 0, 'f', 2).arg(ahead >= 0 ? "+" : "").arg(int(std::lround(ahead * 1000))).arg(sure, 0, 'f', 2).arg(conductor.eggOffset() >= 0 ? "+" : "").arg(int(std::lround(conductor.eggOffset() * 1000)))); }
+            }
+        }
+        if (conductor.egging() && conductor.eggSong() == 0 && !stage.hasFilm() && !worldsAsked_) { // Only the legacy fallback needs planet textures.
+            worldsAsked_ = true;
+            auto read = [this] {
+                auto earth = std::make_shared<QImage>(), moon = std::make_shared<QImage>();
+                const bool ok = readWorlds(earth.get(), moon.get());
+                say(ok ? QStringLiteral("easter egg: earth %1x%2, moon %3x%4").arg(earth->width()).arg(earth->height()).arg(moon->width()).arg(moon->height()) : QStringLiteral("easter egg: no textures folder, it stays dark"));
+                return ok ? std::make_pair(earth, moon) : std::make_pair(std::shared_ptr<QImage>(), std::shared_ptr<QImage>());
+            };
+            if (!options.shot.isEmpty()) { const auto got = read(); if (got.first) stage.setWorlds(*got.first, *got.second); }
+            else std::thread([this, read] { const auto got = read(); if (got.first) QMetaObject::invokeMethod(QCoreApplication::instance(), [this, got] { stage.setWorlds(*got.first, *got.second); }, Qt::QueuedConnection); }).detach();
+        }
         stage.frame(cb, rt, conductor.look, float(dt), &panel);
     }
 };
@@ -371,8 +484,21 @@ public:
         setMinimumSize(QSize(480, 270));
         if (show_.options.settings.isEmpty() && !o.hidden) show_.options.settings = QCoreApplication::applicationDirPath() + "/settings.ini";
         if (o.hidden) { setFlags(flags() | Qt::WindowDoesNotAcceptFocus | Qt::Tool); setPosition(-8000, 0); }
+        show_.panel.desk = [this] { QTimer::singleShot(0, this, [this] { toDesk(true); }); };
+        show_.panel.keyChanged = [this] { useKey(); };
+        desk_.picked = [this](int what) { QTimer::singleShot(0, this, [this, what] { if (what == 1) toDesk(false); else leaveFromDesk(); }); };
+        deskTimer_.setInterval(250);
+        QObject::connect(&deskTimer_, &QTimer::timeout, this, [this] { deskTick(); });
     }
-    ~Window() override { release(); }
+    ~Window() override { closing_ = true; desk_.tray(false); desk_.detach(false); release(); }
+    // In place of show(): as a window, or behind the desktop's icons (--wallpaper, or so chosen in the side bar).
+    void start()
+    {
+        winId(); // made, not yet shown
+        useKey();
+        if (show_.options.desk || (show_.panel.choices.deskStart && !show_.options.hidden)) { startOnDesk(0); return; }
+        if (show_.options.hidden) showNoActivate(); else show();
+    }
     // A window off the screen is never asked to paint: a test starts it by hand.
     void showNoActivate() { setProperty("_q_showWithoutActivating", true); show(); unseen_ = true; QTimer::singleShot(200, this, [this] { if (!rhi_) init(); requestUpdate(); }); }
 
@@ -406,11 +532,31 @@ protected:
     }
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override
     {
-        icon_.message(static_cast<const MSG*>(message));
+        const MSG* m = static_cast<const MSG*>(message);
+        if (m->message == WM_HOTKEY && (m->wParam == 1 || m->wParam == 2)) {
+            if (show_.panel.recording()) show_.panel.stopRecording(); // keys that are taken already: nothing changes
+            else if (m->wParam == 1) toDesk(!desk_.on());
+            else nextScene(1);
+            return true;
+        }
+        if (m->message == WM_MOUSEACTIVATE && desk_.on()) { *result = MA_NOACTIVATE; return true; }
+        // Explorer started again and took the window with it: the program comes back as it was, behind the new desktop's icons.
+        if (m->message == WM_DESTROY && desk_.on() && !closing_ && !QCoreApplication::closingDown()) {
+            say("desktop: Explorer went away with the window");
+            if (!desk_.test()) {
+                QStringList args = QCoreApplication::arguments().mid(1);
+                if (!args.contains(QLatin1String("--wallpaper"))) args << QStringLiteral("--wallpaper");
+                desk_.tray(false);
+                QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+            }
+            TerminateProcess(GetCurrentProcess(), 3);
+        }
+        icon_.message(m);
         return QWindow::nativeEvent(type, message, result);
     }
     void keyPressEvent(QKeyEvent* e) override
     {
+        if (show_.panel.recording()) { recordKey(e); return; }
         // One key for each scene, along the keyboard in the order of Scene; F is left out (full screen).
         static constexpr char keys[] = "123456789QWERTYUIOPASDGHJKLZXCVBN,./";
         static_assert(sizeof keys - 1 == kScenes);
@@ -420,8 +566,9 @@ protected:
         case Qt::Key_0: show_.conductor.force(-1); break;
         case Qt::Key_Space: show_.conductor.drop(); break;
         case Qt::Key_M: show_.options.quiet = !show_.options.quiet; break;
-        case Qt::Key_Right: nextPicture(1); break;
-        case Qt::Key_Left: nextPicture(-1); break;
+        // With pictures of one's own, the arrows go through them; following the music (no pictures), through the scenes.
+        case Qt::Key_Right: if (show_.options.pictures.isEmpty()) nextScene(1); else nextPicture(1); break;
+        case Qt::Key_Left: if (show_.options.pictures.isEmpty()) nextScene(-1); else nextPicture(-1); break;
         case Qt::Key_F: case Qt::Key_F11: setVisibility(visibility() == FullScreen ? Windowed : FullScreen); break;
         case Qt::Key_Tab: show_.panel.setOpen(!show_.panel.open()); break;
         case Qt::Key_Escape: if (show_.panel.open()) show_.panel.setOpen(false); else if (visibility() == FullScreen) setVisibility(Windowed); break;
@@ -458,6 +605,7 @@ private:
         card_ = {DWORD(native->adapterLuidLow), LONG(native->adapterLuidHigh)};
         chain_ = std::make_unique<Chain>(rhi_.get(), hwnd);
         if (!show_.stage.init(rhi_.get(), chain_->pass(), show_.options.count)) { say(show_.stage.error); setTitle("Atom Player: " + show_.stage.error); return; }
+        if (!show_.stage.useFilm(filmFile(), false)) say("easter egg film: " + show_.stage.error);
         show_.openPanel(rhi_.get(), chain_->pass());
         if (!fit()) { say(chain_->error); show_.stage.error = chain_->error; return; }
         QDxgiVSyncService::instance()->registerWindow(this); // tells when the screen has shown a picture
@@ -489,7 +637,7 @@ private:
             show_.suit();
             asked_ = Output::Bits8;
         }
-        if (size != drawn_) { drawn_ = size; show_.stage.resize(size); }
+        if (size != drawn_) { drawn_ = size; show_.stage.resize(size); show_.conductor.setAspect(float(size.width()) / std::max(1, size.height())); }
         return true;
     }
     // The window may go to another screen, HDR may be switched, white made brighter: asked twice a second, away from the drawing.
@@ -548,24 +696,44 @@ private:
             QString shown;          // the song on the screen
             QByteArray with, seen;  // its picture's file; the one that was there when last asked
             QString name;           // the song last heard of
+            int eggOn = -1; // which
             QElapsedTimer since, looked;
             since.start();
             looked.start();
             while (true) {
                 // Right after a change often; later only now and then, in case its picture still changes.
-                Sleep(since.elapsed() < 15000 ? 350 : 900);
+                Sleep(eggOn >= 0 ? 200 : since.elapsed() < 15000 ? 350 : 900); // the easter egg follows the song closely
                 Song s = currentSong();
+                const double wall = nowSeconds();
+                if (eggOn >= 0 && !s.playing && eggOf(s) == eggOn) { // paused: its clock stands
+                    QMetaObject::invokeMethod(this, [this, at = s.position, wall, len = s.length] { if (show_.conductor.egging()) show_.conductor.egg(true, at, false, wall, len); }, Qt::QueuedConnection);
+                    continue;
+                }
                 if (s.title.isEmpty() || (!s.playing && !shown.isEmpty())) continue; // paused: what is shown stays (two players open: not over to the other one's song and back)
                 if (s.artist.isEmpty() && !s.playing) continue;                      // "Not Playing"
                 if (s.key() != name) { name = s.key(); seen.clear(); since.restart(); }
+                if (const int which = eggOf(s); which >= 0 || eggOn >= 0) { // the easter egg: on while that song plays, with where it is
+                    eggOn = which;
+                    QMetaObject::invokeMethod(this, [this, which, egg = which >= 0, at = s.position, playing = s.playing, wall, len = s.length] { if (show_.options.pictures.isEmpty() && !show_.options.fake) { if (egg) show_.conductor.eggSong(which); if (egg && !show_.conductor.egging()) say(QStringLiteral("easter egg: %2, at %1 s").arg(at, 0, 'f', 1).arg(QLatin1String(eggName(which)))); show_.conductor.egg(egg, at, playing, wall, len); } }, Qt::QueuedConnection);
+                }
                 const bool fresh = s.key() != shown, twice = !s.picture.isEmpty() && s.picture == seen; // seen twice: not in the middle of changing
                 seen = s.picture;
                 QImage img;
                 if (twice && s.picture != with) img = coverOf(s);
                 else if (fresh && twice && since.elapsed() > 2500) img = coverOf(s); // still the one of the song before: the same album, it seems. If not, it is changed when the right one comes
-                if (img.isNull() && fresh && since.elapsed() > (s.late ? 12000 : 6000) && (s.picture.isEmpty() || coverOf(s).isNull())) { img = writtenCover(s.title, s.artist); s.picture = "none"; }
+                if (img.isNull() && fresh && since.elapsed() > (s.byTitle ? 600 : s.late ? 12000 : 6000) && (s.picture.isEmpty() || coverOf(s).isNull())) {
+                    // The program shows none: looked up by the song's name (fetchCover), unless --offline. Else its name, written.
+                    if (show_.options.lookup != 0 && !s.artist.isEmpty()) {
+                        QString note;
+                        const QByteArray got = fetchCover(s.title, s.artist, &note);
+                        say(note);
+                        const Song now = currentSong();
+                        if (!got.isEmpty() && (now.title.isEmpty() || now.key() == s.key())) { s.picture = got; img = coverOf(s); }
+                    }
+                    if (img.isNull()) { img = writtenCover(s.title, s.artist); s.picture = "none"; }
+                }
                 if (img.isNull()) continue;
-                say(QStringLiteral("song: %1 (%2)%3").arg(s.title, s.picture == "none" ? QStringLiteral("it has no cover") : QStringLiteral("%1x%2").arg(img.width()).arg(img.height()), fresh ? QString() : QStringLiteral(": the cover came later")));
+                say(QStringLiteral("song: %1 (%2)%3").arg(s.title + (s.from.isEmpty() ? QString() : QStringLiteral(", from ") + s.from), s.picture == "none" ? QStringLiteral("it has no cover") : QStringLiteral("%1x%2").arg(img.width()).arg(img.height()), fresh ? QString() : QStringLiteral(": the cover came later")));
                 shown = s.key();
                 with = s.picture;
                 const int song = fresh ? ++song_ : song_.load();
@@ -600,7 +768,8 @@ private:
     }
     void render()
     {
-        if (!rhi_ || !chain_ || !(isExposed() || unseen_) || !show_.stage.error.isEmpty()) return;
+        if (!rhi_ || !chain_ || !(isExposed() || unseen_ || desk_.on()) || !show_.stage.error.isEmpty()) return;
+        if (desk_.on() && covered_ && show_.panel.choices.deskRest) { later(250); due_ = 0; return; } // nobody sees the desktop
         if (screens_.size() > 1 && int(total_) != pretended_) { pretended_ = int(total_); useDisplay(pretendDisplay(screens_[pretended_ % screens_.size()])); }
         if (!fit()) { later(200); return; } // no size (made small): asked again
         chain_->wait();
@@ -621,7 +790,7 @@ private:
         if (show_.options.exitAfter > 0 && total_ > show_.options.exitAfter) { say(QStringLiteral("window: %1 frames in %2 s, %3x%4").arg(allFrames_).arg(total_, 0, 'f', 1).arg(chain_->size().width()).arg(chain_->size().height())); QCoreApplication::quit(); return; }
         if ((titleTime_ += dt) > 0.5) {
             fpsNow_ = qRound(frames_ / titleTime_);
-            setTitle(QStringLiteral("Atom Player  ·  %1%2  ·  %3 fps  ·  %4k particles").arg(QLatin1String(sceneName(show_.conductor.scene())),
+            setTitle(QStringLiteral("Atom Player  ·  %1%2  ·  %3 fps  ·  %4k particles").arg(show_.conductor.egging() ? QString::fromLatin1(eggName(show_.conductor.eggSong())) : QLatin1String(sceneName(show_.conductor.scene())),
                      show_.conductor.dark() ? " (dark)" : "").arg(qRound(frames_ / titleTime_)).arg(show_.stage.count() / 1000));
             frames_ = 0; titleTime_ = 0;
         }
@@ -639,6 +808,107 @@ private:
         due_ = due_ <= 0 || now - due_ > step ? now + step : due_ + step;
         const qint64 left = due_ - now;
         if (left > 1500000) later(int((left - 500000) / 1000000)); else requestUpdate();
+    }
+    // ---- as the desktop's picture (Desk) ----
+    bool toDesk(bool want)
+    {
+        if (want == desk_.on()) return true;
+        const HWND hwnd = HWND(winId());
+        if (want) {
+            wasFull_ = visibility() == FullScreen;
+            if (wasFull_) setVisibility(Windowed);
+            show_.panel.setOpen(false);
+            show_.panel.stopRecording();
+            if (!desk_.attach(hwnd, show_.panel.choices.deskScreen == 1)) { say("desktop: cannot go there, " + desk_.note); if (wasFull_) setVisibility(FullScreen); return false; }
+            RECT r{};
+            GetClientRect(hwnd, &r);
+            say(QStringLiteral("desktop: behind the icons, %1x%2").arg(r.right).arg(r.bottom));
+            if (!show_.options.hidden && !desk_.test()) {
+                const QString key = show_.panel.choices.keys[0].vk ? show_.panel.choices.keys[0].name : QString();
+                desk_.tray(true, key.isEmpty() ? QStringLiteral("Atom Player 壁纸：点这里回到窗口") : QStringLiteral("Atom Player 壁纸：点这里或按 %1 回到窗口").arg(key));
+            }
+            covered_ = false;
+            deskTimer_.start();
+        } else {
+            deskTimer_.stop();
+            desk_.tray(false);
+            desk_.detach();
+            covered_ = false;
+            say("desktop: a window again");
+            if (wasFull_) setVisibility(FullScreen);
+            if (!show_.options.hidden) { raise(); requestActivate(); }
+        }
+        requestUpdate();
+        return true;
+    }
+    // At start: Explorer may not be there yet (it was started again): asked once a second for a while.
+    void startOnDesk(int tries)
+    {
+        if (toDesk(true)) {
+            if (show_.options.hidden) showNoActivate(); else show(); // Qt learns it is shown; the window stays behind the icons
+            desk_.again();
+            return;
+        }
+        if (tries < 20) { QTimer::singleShot(1000, this, [this, tries] { startOnDesk(tries + 1); }); return; }
+        if (show_.options.hidden) showNoActivate(); else show();
+    }
+    void deskTick()
+    {
+        const bool covered = desk_.look();
+        if (covered == covered_) return;
+        covered_ = covered;
+        if (show_.panel.choices.deskRest) say(covered ? QStringLiteral("desktop: covered, resting") : QStringLiteral("desktop: seen again"));
+        if (!covered) requestUpdate();
+    }
+    void leaveFromDesk() { closing_ = true; deskTimer_.stop(); desk_.tray(false); desk_.detach(false); QCoreApplication::quit(); }
+    // The key that goes to the desktop and back, anywhere in Windows. Tests never take one from the person.
+    // The keys that work anywhere in Windows (ids 1 and 2: choices.keys 0 and 1). Tests never take one from the person.
+    void useKey()
+    {
+        const HWND hwnd = HWND(winId());
+        for (int k = 0; k < 2; ++k) {
+            UnregisterHotKey(hwnd, k + 1);
+            const Choices::Hot& h = show_.panel.choices.keys[k];
+            show_.panel.setKeyNote(k, {});
+            if (show_.options.hidden || !h.vk) continue;
+            const char* what = k ? "next scene key: " : "desktop key: ";
+            if (RegisterHotKey(hwnd, k + 1, UINT(h.mods) | MOD_NOREPEAT, UINT(h.vk))) say(what + h.name);
+            else { show_.panel.setKeyNote(k, QStringLiteral("%1 被别的程序占用了，换一个吧。").arg(h.name)); say(what + h.name + " is taken"); }
+        }
+    }
+    void nextScene(int by)
+    {
+        show_.conductor.next(by);
+        say(QStringLiteral("scene by hand: %1%2").arg(QLatin1String(sceneName(show_.conductor.scene())), show_.conductor.forced() >= 0 ? QStringLiteral(" (held)") : QString()));
+    }
+    void recordKey(QKeyEvent* e)
+    {
+        const int k = e->key();
+        if (k == Qt::Key_Escape) { show_.panel.stopRecording(); return; }
+        if (k == 0 || k == Qt::Key_unknown || k == Qt::Key_Control || k == Qt::Key_Alt || k == Qt::Key_Shift || k == Qt::Key_Meta || k == Qt::Key_AltGr) return;
+        const Qt::KeyboardModifiers m = e->modifiers();
+        const int mods = (m & Qt::AltModifier ? 1 : 0) | (m & Qt::ControlModifier ? 2 : 0) | (m & Qt::ShiftModifier ? 4 : 0) | (m & Qt::MetaModifier ? 8 : 0);
+        if (!(mods & 11)) { show_.panel.setKeyNote(show_.panel.recordingFor(), QStringLiteral("要带 Ctrl、Alt 或 Win。")); return; }
+        const UINT vk = UINT(e->nativeVirtualKey());
+        if (!vk) return;
+        LONG scan = LONG(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16;
+        if ((vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_INSERT || vk == VK_DELETE || vk == VK_DIVIDE || vk == VK_NUMLOCK) scan |= 1 << 24;
+        wchar_t name[64] = L"";
+        QString key = GetKeyNameTextW(scan, name, 64) > 0 ? QString::fromWCharArray(name) : QKeySequence(k).toString(QKeySequence::NativeText);
+        if (key.size() == 1) key = key.toUpper();
+        QStringList parts;
+        if (mods & 2) parts << QStringLiteral("Ctrl");
+        if (mods & 1) parts << QStringLiteral("Alt");
+        if (mods & 4) parts << QStringLiteral("Shift");
+        if (mods & 8) parts << QStringLiteral("Win");
+        parts << key;
+        Choices::Hot& h = show_.panel.choices.keys[show_.panel.recordingFor()];
+        h.mods = mods;
+        h.vk = int(vk);
+        h.name = parts.join(QStringLiteral(" + "));
+        show_.panel.stopRecording();
+        useKey();
+        if (show_.panel.changed) show_.panel.changed(); // kept
     }
     void later(int ms)
     {
@@ -683,6 +953,9 @@ private:
     double titleTime_ = 0, idle_ = 0;
     bool slowed_ = false;
     bool waiting_ = false;
+    Desk desk_;
+    QTimer deskTimer_;
+    bool covered_ = false, wasFull_ = false, closing_ = false;
     std::atomic<int> song_{0};
 };
 
@@ -733,21 +1006,28 @@ int shoot(const Options& o)
     show->options = o;
     if (!o.screens.isEmpty()) { show->display = pretendDisplay(o.screens.first()); say("screen: " + show->display.note()); }
     if (!show->stage.init(rhi.get(), pass.get(), o.count)) { say(show->stage.error); return 3; }
+    if (!show->stage.useFilm(filmFile(), true)) say("easter egg film: " + show->stage.error);
     show->stage.resize(o.size);
+    show->conductor.setAspect(float(o.size.width()) / std::max(1, o.size.height()));
     if (!show->stage.error.isEmpty()) { say(show->stage.error); return 3; }
     show->openPanel(rhi.get(), pass.get());
     show->depth.open(modelPath());
     say(show->depth.note());
     if (o.scene >= 0) show->conductor.force(o.scene);
     std::vector<CoverData> covers;
+    int eggWhich = -1;
+    double eggAt = -1; // the song that plays is the easter egg's, this far into it
     if (o.pictures.isEmpty() && !o.fake) {
-        std::thread([&] { winrtReady(); const Song s = currentSong(); QImage img = coverOf(s); if (img.isNull() && !s.artist.isEmpty()) img = writtenCover(s.title, s.artist); say(QStringLiteral("song: %1 - %2, cover %3x%4").arg(s.title, s.artist).arg(img.width()).arg(img.height())); if (!img.isNull()) covers.push_back(show->make(img, s.artist, s.title)); }).join();
+        std::thread([&] { winrtReady(); const Song s = currentSong(); if (o.egg <= 0 && (eggWhich = eggOf(s)) >= 0) { eggAt = std::max(s.position, 0.0); say(QStringLiteral("easter egg: %1 - %2, at %3 s").arg(s.title, s.artist).arg(s.position, 0, 'f', 1)); } QImage img = coverOf(s); if (img.isNull() && !s.artist.isEmpty()) img = writtenCover(s.title, s.artist); say(QStringLiteral("song: %1 - %2, cover %3x%4").arg(s.title, s.artist).arg(img.width()).arg(img.height())); if (!img.isNull()) covers.push_back(show->make(img, s.artist, s.title)); }).join();
     }
     if (o.live) { show->listening = true; show->ear.start(); }
     if (covers.empty() && o.pictures.isEmpty()) covers.push_back(show->make(placeholderCover()));
     for (const QString& p : o.pictures) { const QImage img = readPicture(p); if (!img.isNull()) covers.push_back(show->make(img, o.artist, o.title)); else say("cannot read " + p); }
     if (covers.empty()) return 4;
     show->use(covers[0]);
+    if (o.egg > 0) show->conductor.eggTest(o.egg);
+    else if (eggAt >= 0) { show->conductor.eggSong(eggWhich); show->conductor.egg(true, eggAt); }
+    else if (!o.title.isEmpty()) { Song named; named.title = o.title; named.artist = o.artist; if (const int w = eggOf(named); w >= 0) { say(QStringLiteral("easter egg: by --title, %1").arg(QLatin1String(eggName(w)))); show->conductor.eggSong(w); show->conductor.egg(true, 0); } }
     if (!o.bench.isEmpty()) {
         QString line = QStringLiteral("ms for one picture:");
         double sum = 0;
@@ -761,6 +1041,17 @@ int shoot(const Options& o)
             }
             rhi->finish();
         };
+        if (o.bench.first() == QLatin1String("egg")) { // --bench egg --egg 640 --times ...: the easter egg at these seconds
+            for (double t : o.times) {
+                show->conductor.eggTest(t);
+                run(240);
+                double best = 1e9;
+                for (int again = 0; again < 3; ++again) { show->conductor.eggTest(t); QElapsedTimer c; c.start(); run(120); best = std::min(best, c.nsecsElapsed() / 1e6 / 120); }
+                line += QStringLiteral(" %1 s %2").arg(t).arg(best, 0, 'f', 2);
+            }
+            say(line);
+            return 0;
+        }
         run(1500);
         for (int k = 0; k < kScenes; ++k) {
             if (o.bench.first() != QLatin1String("all") && !o.bench.contains(QLatin1String(sceneName(Scene(k))))) continue;
@@ -775,7 +1066,8 @@ int shoot(const Options& o)
         say(line + QStringLiteral(" | mean %1").arg(sum / std::max(1, many), 0, 'f', 3));
         return 0;
     }
-    QDir().mkpath(o.shot);
+    if (o.shot == "-") _setmode(_fileno(stdout), _O_BINARY);
+    else QDir().mkpath(o.shot);
     QList<double> times = o.times.isEmpty() ? QList<double>{3} : o.times;
     std::sort(times.begin(), times.end());
     double dt = 1 / 60.0;
@@ -827,6 +1119,7 @@ int shoot(const Options& o)
                     told = t; low = mid = high = loud = hit = 0; n = 0;
                 }
             }
+            if (show->conductor.egging() && int(t + dt) / 5 != int(t) / 5) say(QStringLiteral("egg: %1 s, show %2:%3, %4 drops heard").arg(t + dt, 0, 'f', 1).arg(int(show->conductor.eggTime()) / 60).arg(std::fmod(show->conductor.eggTime(), 60.0), 4, 'f', 1, QChar('0')).arg(show->conductor.drops()));
             if (o.swap > 0 && sinceSwap > o.swap && covers.size() > 1) { sinceSwap = 0; at = (at + 1) % covers.size(); show->use(covers[at]); }
             if (last) break;
         }
@@ -834,8 +1127,14 @@ int shoot(const Options& o)
         QImage img, low;
         if (o.screens.isEmpty()) img = QImage(reinterpret_cast<const uchar*>(got.data.constData()), got.pixelSize.width(), got.pixelSize.height(), QImage::Format_RGBA8888);
         else img = seen(got, show->stage.output(), &low);
-        const QString name = QStringLiteral("%1/t%2-%3.png").arg(o.shot).arg(int(want * 100), 6, 10, QChar('0')).arg(QLatin1String(sceneName(show->conductor.scene())));
+        if (o.shot == "-") { // straight out as raw 8-bit RGBA, one picture after another (for a video, without filling the disk)
+            for (int y = 0; y < img.height(); ++y) if (std::fwrite(img.constScanLine(y), 4, size_t(img.width()), stdout) != size_t(img.width())) return 6;
+            continue;
+        }
+        const double S = show->conductor.eggTime();
+        const QString name = QStringLiteral("%1/t%2-%3.png").arg(o.shot).arg(qRound(want * 100), 6, 10, QChar('0')).arg(show->conductor.egging() ? QStringLiteral("egg%1m%2").arg(int(S) / 60).arg(S - 60 * (int(S) / 60), 4, 'f', 1, QChar('0')) : QLatin1String(sceneName(show->conductor.scene())));
         img.convertToFormat(QImage::Format_RGB888).save(name);
+        if (o.floats && !o.screens.isEmpty()) { QFile raw(QString(name).replace(QLatin1String(".png"), QLatin1String(".f16"))); if (raw.open(QIODevice::WriteOnly)) raw.write(got.data); }
         if (!low.isNull()) low.save(QString(name).replace(QLatin1String(".png"), QLatin1String("-low.jpg")));
         if (o.live) say(QStringLiteral("   low %1 mid %2 high %3 loud %4, %5 beats, %6 drops").arg(show->last.bass, 0, 'f', 2).arg(show->last.mid, 0, 'f', 2).arg(show->last.high, 0, 'f', 2).arg(show->last.loud, 0, 'f', 2).arg(show->beats).arg(show->conductor.drops()));
         say(QStringLiteral("%1  scene %2%3 energy %4 bright %5 melt %6").arg(name, QLatin1String(sceneName(show->conductor.scene())), show->conductor.dark() ? " dark" : "").arg(show->conductor.energy(), 0, 'f', 2).arg(show->conductor.look.bright, 0, 'f', 2).arg(show->conductor.look.melt, 0, 'f', 2));
@@ -846,14 +1145,62 @@ int shoot(const Options& o)
 
 } // namespace
 
+// --synctest: the easter egg's keeping to the song (Film::locate, Film::match) tried on a file, without a window or a sound:
+// the file is put through Ear as if it were heard from --from on; every half second where the sound says the song is.
+int syncTest(const Options& o)
+{
+    QFile f(o.sync);
+    if (!f.open(QIODevice::ReadOnly)) { say("no " + o.sync); return 3; }
+    const QByteArray b = f.readAll();
+    const float* x = reinterpret_cast<const float*>(b.constData());
+    const qint64 N = b.size() / 4;
+    SongSound film;
+    { Film whole; if (!whole.load(filmFile())) { say("film: " + whole.error); return 4; } film = whole; }
+    Ear ear;
+    static float bands[3][600];
+    const float* live[3] = {bands[0], bands[1], bands[2]};
+    const qint64 s0 = qint64(o.syncFrom * 48000), s1 = std::min(N, s0 + qint64(o.syncFor * 48000));
+    int found = 0, wrong = 0, tries = 0;
+    double lastP = -9, lastAt = 0;
+    int agree = 0;
+    for (qint64 s = s0; s + 24000 <= s1; s += 24000) {
+        ear.test(x + s, 24000, double(s - s0) / 48000);
+        double at = 0;
+        int n = ear.lows(bands[0], 600, &at);
+        if (n < 600 && n >= 300) n = ear.lows(bands[0], 300, &at);
+        for (int c = 1; c < 3 && n >= 300; ++c) { double a2 = 0; ear.lows(bands[c], n, &a2, c); }
+        const double truth = double(s + 24000) / 48000; // the song's second of the last one heard
+        QString line = QStringLiteral("song %1:").arg(truth, 0, 'f', 2);
+        if (n >= 600) {
+            double sure = 0;
+            const double p = film.locate(live, 3, n, -1, &sure);
+            ++tries;
+            const bool ok = std::abs(p - truth) < 0.05;
+            if (sure > 0.5) { if (ok) ++found; else ++wrong; }
+            agree = sure > 0.5 && std::abs(p - (lastP + (at - lastAt))) < 0.08 ? agree + 1 : sure > 0.5 ? 1 : 0;
+            lastP = p; lastAt = at;
+            line += QStringLiteral(" located %1 (%2 ms off) sure %3%4").arg(p, 0, 'f', 2).arg(int(std::lround((p - truth) * 1000))).arg(sure, 0, 'f', 2).arg(agree >= 2 ? " FOUND" : "");
+        }
+        if (n >= 300) {
+            double sure = 0;
+            const double ahead = film.match(live, 3, n, truth - o.syncLie / 1000, &sure);
+            line += QStringLiteral("   match %1 ms (should be %2) sure %3").arg(int(std::lround(ahead * 1000))).arg(int(std::lround(o.syncLie))).arg(sure, 0, 'f', 2);
+        }
+        say(line);
+    }
+    say(QStringLiteral("located: %1 of %2 right and sure, %3 wrong and sure").arg(found).arg(tries).arg(wrong));
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
     const Options o = parse(app.arguments());
     if (!o.unknown.isEmpty()) { say("unknown option " + o.unknown); return 2; }
-    if (!o.shot.isEmpty()) return shoot(o);
+    if (!o.shot.isEmpty() || !o.bench.isEmpty()) return shoot(o); // timing never opens a window either
+    if (!o.sync.isEmpty()) return syncTest(o);
     Window w(o);
-    if (o.hidden) w.showNoActivate(); else w.show();
+    w.start();
     if (o.exitAfter > 0) QTimer::singleShot(int((o.exitAfter + 15) * 1000), &app, [] { say("window: never drawn"); QCoreApplication::exit(6); });
     return app.exec();
 }

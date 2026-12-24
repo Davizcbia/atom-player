@@ -333,16 +333,19 @@ vec3 smoke(vec3 way)
         vec3 r = hash3(src * 3.71 + 1.0);
         vec3 at = vec3((src / 6.0 - 0.5) * 5.4 + (r.x - 0.5) * 0.5, floorY, -2.3 + 2.4 * r.y);
         if (abs(at.x) < 0.8) at.z = -1.7 - r.y;
+        vec3 light = oneOf(pick);
         vec3 p = eye + way * ((at.z - eye.z) / min(way.z, -0.05));
         float h = (p.y - floorY) / 2.9;
-        if (h < 0.0 || h > 1.2) continue;
-        float bend = (noise(h * 2.6 - time * 0.16 + src * 9.0) - 0.5) * 1.1 * h, wide = 0.16 + 0.50 * h, d = (p.x - at.x - bend) / wide;
+        if (h < -0.12 || h > 1.45) continue;
+        float hp = max(h, 0.0); // below its foot it goes on a little, fading: no hard line on the ground (2026-12-20)
+        float bend = (noise(hp * 2.6 - time * 0.16 + src * 9.0) - 0.5) * 1.1 * hp, wide = 0.16 + 0.50 * hp, d = (p.x - at.x - bend) / wide;
         if (abs(d) > 2.6) continue;
         vec2 m = vec2((p.x - bend) * 3.4 + src * 5.0, p.y * 2.6 - time * 0.62);
         float body = heaps(m * 0.8 + 0.8 * (vec2(clouds(m * 0.9 + 4.0), clouds(m * 0.9 + 9.0)) - 0.5));
         body = smoothstep(0.25, 0.95, body);
-        vec3 light = oneOf(pick);
-        c += mix(light, vec3(1.0), 0.6 * exp(-h * 16.0)) * smoothstep(0.0, 0.06, h) * exp(-d * d * 1.1) * exp(-h * 1.9) * (0.05 + 0.95 * body * body) * on * 1.25;
+        // It thins out upwards and fades into the ground below, never cut off (the near columns used to end in a flat line).
+        float ends = smoothstep(-0.12, 0.12, h) * (1.0 - smoothstep(0.55, 1.4, h));
+        c += mix(light, vec3(1.0), 0.45 * exp(-hp * 12.0)) * ends * exp(-d * d * 1.1) * exp(-hp * 1.9) * (0.05 + 0.95 * body * body) * on * 1.25;
     }
     return c;
 }
@@ -717,6 +720,7 @@ void main()
             else if (shape > 16.5 && shape < 17.5) c = lampLight(way);
             else if (shape > 7.5 && shape < 8.5) c = smoke(way);
             else if (shape > 11.5 && shape < 12.5) c = thunder(way);
+            else if (shape > 32.5) c = vec3(0.0); // the easter egg is all in pane.frag
             else if (shape > 31.5) c = arcsGlow(way);
             else if (shape > 30.5) c = fieldGlow(way);
             else if (shape > 29.5) c = shellGlow(way);

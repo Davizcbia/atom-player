@@ -15,6 +15,8 @@ struct Features {
     float level = 1;           // how loud in fact, not against the loudest of late: 0 nothing sounds (paused, between songs); 1 not known
 };
 
+double nowSeconds(); // the performance counter's seconds, as Windows stamps sound with
+
 // What kind of music it is, as far as the picture cares: hard bass music, a steady dance beat, soft music, a band.
 enum class Kind { Hard, Dance, Soft, Band };
 const char* kindName(Kind k);
@@ -55,6 +57,10 @@ struct Look {
     float node[kNodes][4] = {}, lamp[kNodes][4] = {}; // the balls of light: where, how large; their light, and which one each is joined to (below 0: none)
     float nodes[4] = {0, 0, 0, 0};   // how many there are now, how bright the air is, 1 near 0 far, how many times they changed places
     float ringLean = 0, ringLong = 1; // how far the ring leans, how long it is drawn
+    float film = 0;      // the easter egg's film part (Film.h) over everything: 0 not at all .. 1 alone
+    double filmAt = 0;   // which second of the recording it shows
+    float filmFade = 1;  // 0: dark
+    float egg[12] = {}; // the easter egg (shape 33): where in the show (seconds of the recording), and its beats; see Conductor::running
     // Light that is no particles (Stage draws it into a small picture behind everything, light.frag).
     double beatAt = 0;  // the beat clock: a whole number at every beat, on its way to the next in between
     float wide = 1;     // the speed of light: broad ribbons (1) or only thin lines (0)
@@ -88,6 +94,7 @@ public:
     void allow(int scene, bool on) { off_[scene] = !on; } // whether it may come by itself; with force() it is shown all the same
     void setOrder(Order o, quint32 salt) { order_ = o; salt_ = salt; }
     int forced() const { return forced_; }
+    void next(int by); // another scene now, by hand: chosen by itself going on (by > 0, not held), or the one beside in the list
     void drop();
     void newSong(int logos, int genre = -1, bool clear = true); // a cover was put up; with a mark, the show opens with it. clear: it has a subject that can stand somewhere by itself
     void setLogos(int n) { logo_ = n > 0; marks_ = n; look.markPick = 0; }
@@ -97,6 +104,26 @@ public:
     void forceKind(int k) { forcedKind_ = k; if (k >= 0) kind_ = Kind(k); }
     QString heard() const; // what kind_ was judged by
     int drops() const { return drops_; }
+    // The easter egg: ILLENIUM & Zeds Dead ft. Mako, I'll Come Running, as in ILLENIUM's Sphere show (10:10.8 to 14:12 of the
+    // recording). It takes over the picture while that song plays. at: how far into the song (-1: the player does not say).
+    // at: how far into the song the player says it is, at the moment `wall` (seconds of nowSeconds()); -1 it does not say.
+    void egg(bool on, double at = -1, bool playing = true, double wall = -1, double length = 0);
+    bool eggKnows() const { return egg_ && songWall_ > 0; }   // the player tells where the song is
+    double eggSongAt(double wall) const;                      // where, by the player alone (without eggNudge), at that moment
+    void eggNudge(double ahead, double sure);                 // what the sound says: the song is this much further than the player says
+    double eggOffset() const { return corr_; }
+    // For a player that does not say where it is: the sound said it (Film::locate); then kept by the sound alone.
+    void eggFound(double at, double wall) { songAt_ = at; songWall_ = wall; songPlaying_ = true; bySound_ = true; corr_ = 0; nudges_ = 0; aheads_.clear(); }
+    bool eggBySound() const { return bySound_; }
+    void eggForget() { songWall_ = -1; bySound_ = false; } // moved, it seems: found again
+    double eggHeard() const { return heard_; }
+    // Which song it is: 0 I'll Come Runnin', 1 Good Things Fall Apart vs. Sad Songs, 2 Good Things Fall Apart (Live Edit). Before egg(true).
+    void eggSong(int which) { if (which != eggWhich_ && egg_) egg(false); eggWhich_ = which; }
+    int eggSong() const { return eggWhich_; }
+    void eggTest(double from) { egg(true, -1); eggFixed_ = true; show_ = from; } // pictures: the show's own clock from there, nothing heard moves it
+    bool egging() const { return egg_; }
+    void setAspect(float wide) { aspect_ = wide; } // the window's width by its height
+    double eggTime() const { return show_; }
     // By hand: never so far round that the side of the subject or a large empty part of the picture shows, and back to the front
     // by itself a little after one lets go (step). Never so far out that nothing is left to see.
     void orbit(float yaw, float pitch, float zoom)
@@ -113,6 +140,19 @@ public:
 
 private:
     void enter(Scene s);
+    void running(double dt, const Features& f);
+    int eggWhich_ = 0;
+    bool egg_ = false, eggFixed_ = false, eggHeard_ = false; // eggHeard_: a drop came (drop() or a sudden loud bass)
+    double show_ = 0, heard_ = 0, eggOff_ = 610.8, eggHold_ = 0, sinceEggDrop_ = 99, eggAge_ = 0; // heard_: how far into the song, by the player when it says, else by the clock
+    int eggDrops_ = 0, pulseN_ = 0, flickN_ = 0;
+    double eggPulse_ = 9, sweepAge_ = 99, flickAge_ = 9;
+    float eggBass_ = 0;
+    double songAt_ = 0, songWall_ = -1, songLength_ = 0, corr_ = 0; // the player's last word; what the sound has said on top
+    bool songPlaying_ = true;
+    float aspect_ = 16.f / 9;
+    bool bySound_ = false;
+    int nudges_ = 0;
+    std::vector<double> aheads_;
     void nextMark() { if (marks_ > 1) look.markPick = (look.markPick + 1) % marks_; }
     int marks_ = 0, signBeats_ = 0;
     bool clear_ = true, swapped_ = false;

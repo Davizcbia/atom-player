@@ -257,10 +257,259 @@ vec3 lines(vec3 way)
     return c * ground;
 }
 
+
+// ---- The easter egg: I'll Come Running, as in ILLENIUM's Sphere show (10:10.8 to 14:12 of the recording) ----
+// Watched without sound, frame by frame; the times here are the recording's (seconds). Conductor::running keeps the clock
+// (u.at1.x), puts it where the song is, and says where the earth and the moon are (u.node, u.lamp, see there):
+// node 0 the earth (x, y, radius, how bright), lamp 0 its light and how washed out it is, node 1 how it is turned, w: night;
+// node 2, lamp 2, node 3 the same for the moon (lamp w: 0 once it is gone); node 4 the ring of the eclipse (how strong, how long
+// its flames); node 6 the glow in the air (x, y, how wide, how strong); node 7 the rays of the second drop (how strong, where
+// they run out from, thin ones); node 8: the dust of the start, black, all of it turned down, the great shooting star's age;
+// node 9: which burst of the second build (node 8 w: its age), the comet's age, the white light at the earth's edge at the end. Beats: u.at1.y since the last pulse, u.at1.z its number; u.flat0.x since the last
+// flicker, u.flat0.y its number, u.flat0.w how rose the rays are; u.flat1.x: the two maps have been read.
+// The lines of the first drop and the dust of the start are grains (sim.comp, eggAt).
+layout(binding = 2) uniform sampler2D earthMap; // the earth by day (NASA Blue Marble); a: its clouds (Solar System Scope, CC BY 4.0)
+layout(binding = 3) uniform sampler2D moonMap;  // the moon (NASA LRO); a: how high its ground is (LOLA)
+
+const float PI = 3.14159265;
+const vec3 SKY = vec3(0.16, 0.42, 1.0), PALE = vec3(0.74, 0.87, 1.0);
+float sm(float a, float b, float x) { return smoothstep(a, b, x); }
+float hash31(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise3(vec3 x)
+{
+    vec3 i = floor(x), f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm3(vec3 p) { float a = 0.5, s = 0.0; for (int k = 0; k < 4; ++k) { s += a * noise3(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s / 0.9375; }
+
+// Into a world's own frame: rolled in the picture, tipped towards us, spun about its axis. Then where that is on its map.
+vec3 turned(vec3 v, vec3 turn)
+{
+    float c = cos(turn.z), s = sin(turn.z);
+    v = vec3(v.x * c + v.y * s, v.y * c - v.x * s, v.z);
+    c = cos(turn.y); s = sin(turn.y);
+    v = vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+    c = cos(turn.x); s = sin(turn.x);
+    return vec3(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+}
+vec2 mapAt(vec3 b) { return vec2(atan(b.x, b.z) / TAU + 0.5, 0.5 - asin(clamp(b.y, -1.0, 1.0)) / PI); }
+
+// The earth as the show has it: all in blue, bright and soft, its clouds nearly white; by night dark, with a bright edge of air
+// on the side the light comes from. rgb: what it adds; a: how much it hides of what is behind it.
+vec4 earthAt(vec2 q)
+{
+    vec4 e = u.node[0];
+    vec3 L = normalize(u.lamp[0].xyz + vec3(0.0, 0.0, 1e-4));
+    float wash = u.lamp[0].w, night = u.node[1].w;
+    vec2 d = (q - e.xy) / e.z;
+    float dd = dot(d, d), rr = sqrt(dd), px = 2.0 / (s_.share.y * e.z), cover = 0.0;
+    vec2 out2 = d / max(rr, 1e-4), toward = normalize(L.xy + vec2(1e-4, 0.0));
+    float side = 0.5 + 0.5 * dot(out2, toward); // this part of the edge faces the light
+    vec3 col = vec3(0.0);
+    if (rr < 1.0 + px) {
+        vec3 n = vec3(d, sqrt(max(1.0 - dd, 0.0))), b = turned(n, u.node[1].xyz);
+        float lod = max(log2(4096.0 / TAU * px / max(n.z, 0.2)), 0.0);
+        vec4 t = textureLod(earthMap, mapAt(b), lod);
+        // As the recording shows it: nearly its true colours, cool and bright. The sea grey-blue through the haze of
+        // the air, the clouds white.
+        float cloud = pow(sm(0.04, 0.62, t.a), 0.85), lit = dot(n, L), day = pow(sm(-0.15, 0.85, lit), 1.2);
+        vec3 tone = mix(t.rgb * 1.1 + vec3(0.035, 0.07, 0.15), vec3(0.93, 0.96, 1.0), cloud);
+        tone = mix(tone, vec3(0.86, 0.93, 1.0), wash);
+        vec3 byDay = tone * (0.03 + 1.02 * day) * e.w;
+        float rim = 1.0 - n.z, in_ = (1.0 - rr) * e.z; // in_: how far inside its edge, in the window's own measure
+        // By night: black, but for its edge of air, and the clouds near that edge, which its light falls on.
+        float nightCloud = sm(0.12, 0.85, t.a) * (0.35 + 0.65 * fbm3(b * 4.0));
+        float dawn = u.node[9].z; // at the end more of them shows
+        vec3 byNight = vec3(0.0005, 0.0012, 0.005) + vec3(0.035, 0.16, 0.55) * nightCloud * exp(-in_ * (3.2 - 1.0 * dawn)) * pow(side, 2.0) * (0.50 + 0.40 * dawn);
+        col = mix(byDay, byNight, night);
+        col += (SKY * pow(rim, 4.0) * 0.50 + PALE * pow(rim, 14.0) * 0.6) * (0.15 + 0.85 * day) * (1.0 - night) * e.w;
+        col += (PALE * exp(-in_ * 42.0) * 1.0 + SKY * exp(-in_ * 6.5) * 0.90 + SKY * exp(-in_ * 2.5) * 0.08) * pow(side, 3.0) * night * e.w;
+        cover = sm(1.0 + px, 1.0 - px, rr);
+    }
+    float o = max(rr - 1.0, 0.0) * e.z; // in the window's own measure
+    float lit = mix(0.30 + 0.70 * sm(-0.35, 0.45, dot(out2, L.xy)), 1.2 * pow(side, 3.0), night);
+    vec3 air = (PALE * exp(-o * 110.0) * 0.60 + SKY * exp(-o * mix(24.0, 13.0, night)) * 0.50 + SKY * exp(-o * mix(5.5, 4.0, night)) * 0.11) * lit * e.w;
+    return vec4(col * cover + air * (1.0 - cover), cover);
+}
+
+// The moon: grey ground and craters, tinted like everything else; nearly black where no light falls.
+vec4 moonAt(vec2 q)
+{
+    vec4 m = u.node[2];
+    float solid = u.lamp[2].w, cover = 0.0;
+    if (solid < 0.002) return vec4(0.0);
+    vec3 L = normalize(u.lamp[2].xyz + vec3(0.0, 0.0, -1e-4));
+    vec2 d = (q - m.xy) / m.z;
+    float dd = dot(d, d), rr = sqrt(dd), px = 2.0 / (s_.share.y * m.z);
+    vec3 col = vec3(0.0);
+    if (rr < 1.0 + px) {
+        vec3 n = vec3(d, sqrt(max(1.0 - dd, 0.0))), turn = u.node[3].xyz, b = turned(n, turn), lb = turned(L, turn);
+        vec2 uv = mapAt(b);
+        float lod = max(log2(4096.0 / TAU * px / max(n.z, 0.2)), 0.0), step_ = 1.5 * exp2(lod) / 4096.0;
+        vec4 t = textureLod(moonMap, uv, lod);
+        float hE = textureLod(moonMap, uv + vec2(step_, 0.0), lod).a, hN = textureLod(moonMap, uv - vec2(0.0, step_), lod).a;
+        vec3 east = normalize(vec3(b.z, 0.0, -b.x) + vec3(1e-5, 0.0, 0.0)), north = cross(b, east);
+        vec3 nb = normalize(b - (east * (hE - t.a) / (step_ * 180.0) + north * (hN - t.a) / (step_ * 90.0))); // its hills three times as steep as they are
+        float lit = max(dot(nb, lb), 0.0) * sm(-0.03, 0.08, dot(b, lb)), grey = dot(t.rgb, vec3(0.333));
+        col = vec3(0.50, 0.72, 1.0) * grey * lit * 3.4 * m.w + vec3(0.0012, 0.004, 0.015) * (0.5 + grey);
+        cover = sm(1.0 + px, 1.0 - px, rr) * solid;
+    }
+    float o = max(rr - 1.0, 0.0) * m.z;
+    float side = pow(max(dot(d / max(rr, 1e-4), normalize(L.xy + vec2(1e-4, 0.0))), 0.0), 2.0) * length(L.xy);
+    vec3 air = SKY * (exp(-o * 70.0) * 0.40 + exp(-o * 14.0) * 0.09) * side * m.w * solid;
+    return vec4(col * cover + air * (1.0 - cover), cover);
+}
+
+// The ring of light around the moon while it stands before the earth: a thin white edge, and flames that lick out of it.
+vec3 ringAt(vec2 q)
+{
+    vec4 m = u.node[2];
+    float strong = u.node[4].x, flame = u.node[4].y, t = u.what.w;
+    if (strong < 0.002) return vec3(0.0);
+    vec2 d = q - m.xy;
+    float r = length(d), o = (r - m.z) / m.z;
+    if (o < -0.05 || o > 2.2) return vec3(0.0);
+    vec2 w = d / max(r, 1e-4);
+    float oo = max(o, 0.0), px = 2.0 / (s_.share.y * m.z);
+    // As in the recording: white, fine straight rays of different lengths, as around the real sun; a soft glow close in.
+    float s1 = noise3(vec3(w * 2.2, 1.0 + t * 0.03)), s2 = noise3(vec3(w * 7.5, 2.0 + t * 0.05)), s3 = noise3(vec3(w * 21.0, 3.0 - t * 0.04));
+    float len = flame * (0.25 + 0.60 * s1 * s1), lick = fbm3(vec3(w * 9.0 + 3.0, oo * 3.0 - t * 0.35));
+    float body = exp(-oo / max(len, 0.02) * 1.8) * (0.15 + 1.2 * s2 * s2 + 1.0 * s3 * s3 * s2) * (0.7 + 0.6 * lick);
+    float soft = exp(-oo * 9.0) * 0.12 + exp(-oo * 26.0) * 0.45;
+    float edge = exp(-o * o / ((0.011 + px) * (0.011 + px)));
+    vec3 white = mix(vec3(0.92, 0.96, 1.0), vec3(0.35, 0.60, 1.0), sm(0.05, 0.9, oo));
+    return (white * (body * 0.85 + soft) + vec3(0.95, 0.97, 1.0) * edge * 1.6) * strong;
+}
+
+// Copies of the ring spread out in a row on both sides (11:01 to 11:18), each smaller and farther off than the one before;
+// of each only the outer sickle shines. Then they go down with the moon, thin out and are gone, the outermost last.
+vec3 sicklesAt(vec2 q, vec3 c)
+{
+    float S = u.at1.x;
+    if (S < 660.2 || S > 680.0) return c;
+    vec4 m = u.node[2];
+    float open = sm(660.4, 667.0, S) + 0.22 * sm(667.0, 672.0, S), turn = sm(670.5, 675.0, S);
+    for (int k = 5; k >= 1; --k) {
+        float fk = float(k), born = k == 1 ? 660.4 : k == 2 ? 661.6 : k == 3 ? 662.5 : k == 4 ? 664.5 : 667.5;
+        float much = sm(born, born + 1.3, S) * (k < 3 ? 1.0 - sm(670.0, 672.0, S) : k == 3 ? 1.0 - sm(675.0, 677.2, S) : 1.0 - sm(672.6, 674.6, S)) * (1.0 - 0.10 * fk);
+        if (much < 0.003) continue;
+        float last = k == 3 ? sm(672.5, 675.0, S) : 0.0; // the one that is left moves out and grows
+        float R = m.z * (0.98 - 0.115 * fk) * (1.0 + 0.2 * last), off = m.z * open * (0.50 + 0.52 * fk) * (1.0 - 0.40 * turn) * (1.0 + 0.75 * last);
+        for (int s = 0; s < 2; ++s) {
+            float sgn = s == 0 ? -1.0 : 1.0;
+            vec2 at = m.xy + vec2(sgn * off, -0.03 * fk * m.z + 0.10 * turn * fk * m.z), d = q - at; // at the end they stand higher, as thin brows
+            float r = length(d), px = 2.0 / s_.share.y;
+            if (r > R * 1.9) continue;
+            vec2 from = normalize(vec2(sgn * (0.70 - 0.45 * turn), 0.70 + 0.30 * turn)); // where its light is: above and outwards
+            float inside = sm(R + px, R - px, r), bite = length(d + from * R * (0.05 + 0.02 * turn));
+            float sickle = inside * sm(R * 0.985 - px, R * 0.985 + px + R * 0.05, bite);
+            float face = max(dot(d / max(r, 1e-4), from), 0.0), o = max(r - R, 0.0) / R;
+            float lick = 0.4 + 1.2 * fbm3(vec3(d / R * 3.0 + fk * 7.0, u.what.w * 0.2));
+            vec3 glow = SKY * (exp(-o * 14.0) * 0.28 * lick + exp(-o * 3.5) * 0.05) * pow(face, 1.5) * (1.0 - inside);
+            c += (vec3(0.90, 0.95, 1.0) * sickle * 1.15 * sm(0.15, 0.75, face) + glow * 0.35 * sm(0.2, 0.8, face)) * much;
+        }
+    }
+    return c;
+}
+
+// The rays of the second drop, as the recording shows them: long soft streaks like smoke that run out from one point low in
+// the middle, on the night side of the earth above us; blue and white with orange and rose among them, at the end nearly
+// all orange, rose and red. They jump with every flicker. out_: how much of this place is not the earth (fainter there).
+vec3 raysAt(vec2 q, float out_)
+{
+    vec4 A = u.node[7];
+    float warm = u.flat0.w, t = u.what.w, set_ = u.flat0.y, flick = exp(-u.flat0.x * 7.0);
+    vec2 v = q - A.yz;
+    float rho = length(v) + 1e-4, a = atan(v.x, v.y), far = log(rho + 0.05);
+    float aa = a + (0.10 * (fbm3(vec3(a * 3.0, rho * 1.3 - t * 0.3, set_ * 0.21)) - 0.5) + 0.035 * (fbm3(vec3(a * 11.0, rho * 3.2 - t * 0.6, 8.0)) - 0.5)) * sm(0.1, 1.0, rho); // not straight: smoke
+    float broad = fbm3(vec3(aa * 3.2, far * 0.6 - t * 0.12, 4.0 + set_ * 0.13));
+    float mid = fbm3(vec3(aa * 9.0 + 20.0, far * 0.8 - t * 0.22, 7.0 + set_ * 0.09));
+    float fine = noise3(vec3(aa * 34.0, far * 1.2 - t * 0.4, 3.0 + set_ * 0.37));
+    float ray = sm(0.50 - 0.13 * warm, 0.78 - 0.10 * warm, mid) * (0.15 + 0.85 * sm(0.36 - 0.10 * warm, 0.72 - 0.10 * warm, broad)), core = sm(0.66 - 0.08 * warm, 0.88 - 0.06 * warm, mid) * sm(0.45, 0.78, broad);
+    float torn = 0.55 + 0.45 * sm(0.30, 0.65, fbm3(vec3(aa * 7.0, far * 2.6 - t * 0.5, 12.0))); // not the same all along
+    float much = sm(0.48, 0.82, broad) * 0.05 + (ray * (0.50 + 0.50 * fine) + core * 0.7) * torn, less = 0.60 * (1.0 - min(A.x, 1.0));
+    much = max(much - less, 0.0) / (1.0 - 0.6 * less); // as they go, only a few are left
+    // every ray its colour
+    float hue = fbm3(vec3(aa * 2.6 + 7.0, far * 0.25, 5.0 + set_ * 0.05)), hot = sm(0.62 - 0.42 * warm, 0.74 - 0.42 * warm, hue), red = sm(0.45, 0.75, noise3(vec3(aa * 5.0, 2.0, set_ * 0.07)));
+    vec3 cool = mix(vec3(0.06, 0.26, 1.0), vec3(0.62, 0.82, 1.0), core);
+    vec3 fire = mix(mix(vec3(1.0, 0.22, 0.08), vec3(1.0, 0.30, 0.36), red), vec3(1.0, 0.56, 0.50), core * 0.7);
+    vec3 col = mix(cool, fire, hot) * much * (0.85 + 0.6 * warm);
+    col += mix(vec3(0.02, 0.05, 0.16), vec3(0.20, 0.035, 0.05), sm(0.5, 1.0, warm)) * 0.30 * sm(0.30, 0.70, broad) * A.x * A.x;                      // the dark between them is not black
+    col += mix(vec3(0.60, 0.80, 1.0), vec3(1.0, 0.80, 0.78), sm(0.5, 1.0, warm)) * (exp(-rho * 7.0) * 0.45 + exp(-rho * 2.6) * 0.05) * A.x; // white where they come from
+    float thin = pow(noise(a * 330.0 + floor(set_) * 13.0), 10.0) * A.w * A.x * A.x;
+    col += mix(vec3(0.50, 0.75, 1.0), vec3(1.0, 0.75, 0.70), warm) * thin * 0.08 * sm(0.1, 0.5, rho);
+    return col * (0.72 + 0.50 * flick) * (1.0 - 0.96 * out_) * exp(-rho * 0.06) * sm(0.0, 0.25, A.x);
+}
+
+// Before the second drop such rays come in bursts: a fan of them from the same point, orange, rose and white, for half a second.
+// Some are only seen far up (a ball of fire that falls), the large ones reach from the top down to the earth's edge.
+vec3 burst(vec2 q, float age, float id)
+{
+    if (age < 0.0 || age > 1.2 || id < -0.5) return vec3(0.0);
+    float h1 = hash(id * 1.3 + 0.5), h2 = hash(id * 2.7 + 0.1), h3 = hash(id * 3.9 + 0.7), big = mod(id, 2.0) < 0.5 ? 0.0 : 1.0;
+    vec2 v = q - u.node[7].yz;
+    float rho = length(v) + 1e-4, a = atan(v.x, v.y), far = log(rho + 0.05);
+    float a0 = (h1 - 0.5) * 1.5, wide = 0.13 + 0.08 * h3 + 0.14 * big, r0 = 0.05, r1 = 0.9 + 0.5 * h2 + 1.2 * big; // all of them stand on the earth's edge
+    float cone = exp(-pow((a - a0) / wide, 2.0)), reach = sm(r0, r0 + 0.40, rho) * (1.0 - sm(r1 - 0.50, r1, rho));
+    if (cone * reach < 0.003) return vec3(0.0);
+    float aa = a + 0.05 * (fbm3(vec3(a * 8.0, rho * 3.0, id * 1.7)) - 0.5);
+    float lanes = noise3(vec3(aa * 30.0, far * 1.2, id * 7.0)), clumps = fbm3(vec3(aa * 13.0, far * 1.6, id * 3.0 + 2.0)), hue = fbm3(vec3(aa * 9.0, far * 0.6, id * 5.0));
+    float much = sm(0.34, 0.70, clumps) * (0.65 + 0.45 * lanes) + 0.10;
+    float low = 1.0 - sm(r0, r0 + 0.6, rho); // white-hot at its lower end
+    vec3 paint = hue < 0.44 ? vec3(1.0, 0.36, 0.13) : hue < 0.56 ? vec3(1.0, 0.44, 0.52) : hue < 0.64 ? vec3(1.0, 0.86, 0.82) : vec3(0.45, 0.66, 1.0);
+    paint = mix(paint, vec3(1.0, 0.90, 0.88), 0.55 * low * (1.0 - big));
+    return paint * much * 1.9 * cone * reach * sm(0.0, 0.05, age) * exp(-age * 2.6) * (1.1 + 0.3 * big);
+}
+
+// 13:32: all dark for a moment, a small comet goes by.
+vec3 comet(vec2 q, float age)
+{
+    if (age < 0.0 || age > 1.6) return vec3(0.0);
+    vec2 dir = normalize(vec2(-0.95, -0.30)), head = vec2(1.2, 0.05) + dir * 0.9 * age, rel = q - head;
+    float along = dot(rel, -dir), across = dot(rel, vec2(-dir.y, dir.x)), wide = 2.0 / s_.share.y;
+    return (vec3(0.35, 0.55, 1.0) * exp(-across * across / (wide * wide)) * step(0.0, along) * exp(-along * 1.6) * 0.8 + vec3(0.9, 0.95, 1.0) * exp(-dot(rel, rel) * 3000.0) * 1.3) * sm(0.0, 0.1, age) * (1.0 - sm(1.3, 1.6, age));
+}
+
+vec3 egg(vec2 q)
+{
+    float S = u.at1.x, t = u.what.w;
+    if (u.flat1.x < 0.5) return vec3(0.0); // the maps have not been read yet
+    vec4 misc = u.node[8], g = u.node[6];
+    vec2 gd = (q - g.xy) / g.z;
+    float gr = length(gd);
+    vec3 c = vec3(0.0004, 0.0012, 0.005), haze = vec3(0.40, 0.64, 1.0) * g.w * (exp(-gr * gr * 2.4) * 0.11 + exp(-gr * 2.2) * 0.06);
+    c = sicklesAt(q, c);
+    vec4 e = earthAt(q);
+    c = c * (1.0 - e.a) + e.rgb;
+    if (u.node[7].x > 0.002) c += raysAt(q, 1.0 - e.a);
+    c += ringAt(q);
+    vec4 m = moonAt(q);
+    c = c * (1.0 - m.a) + m.rgb;
+    c += haze * (1.0 - 0.5 * e.a * (1.0 - m.a)); // the haze of the hall hangs before everything: the dark moon is not seen in it, only what it hides
+    float lines = u.lamp[4].w;
+    if (lines > 0.002) { vec2 ld = q - mix(u.node[0].xy, u.lamp[4].xy, 0.6); c += vec3(0.10, 0.36, 1.0) * lines * 0.05 * exp(-dot(ld, ld) * 0.30) * (0.6 + 0.8 * exp(-u.at1.y * 3.2)); } // the lines of the first drop light the air they hang in
+    c += burst(q, misc.w, u.node[9].x);
+    if (u.node[9].z > 0.002) { // at the end: white light at the lowest place of the earth's edge, as if the sun were about to come
+        vec4 ea = u.node[0];
+        vec2 low = vec2(clamp(ea.x, -0.5, 0.5), 0.0);
+        low.y = ea.y - sqrt(max(ea.z * ea.z - (low.x - ea.x) * (low.x - ea.x), 0.0));
+        vec2 sd = q - low;
+        c += vec3(0.82, 0.91, 1.0) * u.node[9].z * (exp(-(sd.x * sd.x * 7.0 + sd.y * sd.y * 90.0)) * 0.75 + exp(-(sd.x * sd.x * 2.5 + sd.y * sd.y * 14.0)) * 0.09);
+    }
+    c *= 1.0 - misc.y;
+    c += comet(q, u.node[9].y) * misc.y;
+    c += vec3(0.80, 0.90, 1.0) * exp(-max(S - 711.0, 0.0) * 3.5) * 0.15 * step(711.0, S) * step(S, 713.0); // the drops: white for a moment
+    c += vec3(0.80, 0.90, 1.0) * exp(-max(S - 798.0, 0.0) * 3.5) * 0.12 * step(798.0, S) * step(S, 800.0);
+    c *= misc.z * (1.0 - 0.75 * misc.x * misc.x); // dark behind the dust of the start
+    return any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : max(c, 0.0); // the trails would keep a bad one for ever
+}
+
 void main()
 {
     vec2 p = (vec2(uv.x, 1.0 - uv.y) * 2.0 - 1.0) * vec2(u.from.z, 1.0);
-    vec3 way = normalize(u.ahead.xyz + (u.right.xyz * p.x + u.up.xyz * p.y) * u.from.w), c = u.what.x > 29.5 ? lines(way) : glass(way);
+    vec3 way = normalize(u.ahead.xyz + (u.right.xyz * p.x + u.up.xyz * p.y) * u.from.w), c = u.what.x > 32.5 ? egg(p) : u.what.x > 29.5 ? lines(way) : glass(way);
     if (u.what.x > 29.5 && u.at0.w > 0.01) { // darker where the artist's mark hangs (as in light.frag)
         vec2 d = (p * u.from.w * 4.8 - vec2(0.0, u.at0.x)) / (u.at0.yz + vec2(0.14, 0.12));
         c *= 1.0 - 0.80 * u.at0.w * exp(-dot(d, d) * dot(d, d) * 0.7);

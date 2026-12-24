@@ -90,9 +90,19 @@ bool Stage::init(QRhi* rhi, QRhiRenderPassDescriptor* finalPass, int count)
     return true;
 }
 
+bool Stage::useFilm(const QString& path, bool quick)
+{
+    filmOk_ = film_.load(path) && film_.init(rhi_, finalPass_);
+    if (!filmOk_) { error = film_.error; return false; }
+    film_.setBakeRate(quick ? 384 : 2); // pictures for checking: all the clouds at once
+    if (!size_.isEmpty()) film_.resize(size_, out_);
+    return true;
+}
+
 void Stage::resize(const QSize& pixels)
 {
     out_ = pixels;
+    if (filmOk_ && !pixels.isEmpty()) film_.resize(scale_ > 0.999f ? pixels : QSize(std::max(1, qRound(pixels.width() * scale_)), std::max(1, qRound(pixels.height() * scale_))), pixels);
     const QSize inner = scale_ > 0.999f ? pixels : QSize(std::max(1, qRound(pixels.width() * scale_)), std::max(1, qRound(pixels.height() * scale_)));
     if (inner == size_ || pixels.isEmpty()) return;
     size_ = inner;
@@ -154,9 +164,15 @@ void Stage::resize(const QSize& pixels)
     laySrb_.reset(rhi_->newShaderResourceBindings());
     laySrb_->setBindings({B::uniformBuffer(0, B::FragmentStage, layU_.get()), B::sampledTexture(1, B::FragmentStage, light_.get(), sampler_.get())});
     laySrb_->create();
-    paneSrb_.reset(rhi_->newShaderResourceBindings());
-    paneSrb_->setBindings({B::uniformBuffer(0, B::FragmentStage, lightU_.get()), B::uniformBuffer(1, B::FragmentStage, layU_.get())});
-    paneSrb_->create();
+    if (!earth_) {
+        around_.reset(rhi_->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Repeat, QRhiSampler::ClampToEdge));
+        around_->create();
+        earth_.reset(rhi_->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
+        earth_->create();
+        moon_.reset(rhi_->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
+        moon_->create();
+    }
+    bindPane();
 
     const QShader full = shader("full.vert");
     draw_.reset(rhi_->newGraphicsPipeline());
@@ -246,6 +262,15 @@ void Stage::setScale(float s)
 {
     scale_ = std::clamp(s, 0.25f, 1.f);
     if (!out_.isEmpty()) resize(out_);
+}
+
+void Stage::bindPane()
+{
+    using B = QRhiShaderResourceBinding;
+    paneSrb_.reset(rhi_->newShaderResourceBindings());
+    paneSrb_->setBindings({B::uniformBuffer(0, B::FragmentStage, lightU_.get()), B::uniformBuffer(1, B::FragmentStage, layU_.get()),
+                           B::sampledTexture(2, B::FragmentStage, earth_.get(), around_.get()), B::sampledTexture(3, B::FragmentStage, moon_.get(), around_.get())});
+    paneSrb_->create();
 }
 
 void Stage::bindSolid()
@@ -350,6 +375,11 @@ bool Stage::lightData(const Look& look, const QMatrix4x4& whole, const QMatrix4x
         memcpy(to + 64, look.node, sizeof look.node);
         memcpy(to + 64 + Look::kNodes * 4, look.lamp, sizeof look.lamp);
     }
+    if (s == 33) { // the easter egg: the show's clock and its beats (Conductor::running)
+        row(11, 0, 0, 0, 0);
+        for (int k = 0; k < 12; ++k) to[12 * 4 + k] = look.egg[k];
+        to[12 * 4 + 8] = worlds_ ? 1.f : 0.f; // the earth and the moon have been read
+    }
     return true;
 }
 
@@ -380,9 +410,22 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
         QRhiTextureSubresourceUploadDescription mark(pendingLogo_.data(), quint32(pendingLogo_.size() * sizeof(float)));
         u->uploadTexture(logo_.get(), QRhiTextureUploadDescription({0, 0, mark}));
     }
+    if (!pendingEarth_.isNull() && !pendingMoon_.isNull()) {
+        auto put = [&](Own<QRhiTexture>& t, QImage& from) {
+            t.reset(rhi_->newTexture(QRhiTexture::RGBA8, from.size(), 1, QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
+            t->create();
+            u->uploadTexture(t.get(), from);
+            u->generateMips(t.get());
+            from = QImage();
+        };
+        put(earth_, pendingEarth_);
+        put(moon_, pendingMoon_);
+        bindPane();
+        worlds_ = true;
+    }
     mix_ = std::clamp(mix_ + (to_ ? dt : -dt) / 2.8f, 0.f, 1.f);
 
-    const float* four = look.shape == 26 ? look.ring : look.shape == 27 ? look.rope : look.shape == 28 ? look.nodes : look.shape == 29 ? look.charge : look.shape == 30 ? look.shell : look.shape == 31 ? look.field : look.shape == 32 ? look.arcs : look.twins;
+    const float* four = look.shape == 26 ? look.ring : look.shape == 27 ? look.rope : look.shape == 28 ? look.nodes : look.shape == 29 ? look.charge : look.shape == 30 ? look.shell : look.shape == 31 ? look.field : look.shape == 32 ? look.arcs : look.shape == 33 ? look.egg : look.twins;
     float simData[60 + Look::kNodes * 8] = {
         float(time_), dt, mix_, float(frames_ % 4096),
         look.spring, look.damping, look.release, look.sandOrder,
@@ -435,6 +478,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     for (int k = 0; k < 6; ++k) for (int c = 0; c < 4; ++c) { rest[60 + k * 4 + c] = look.ball[k][c]; rest[84 + k * 4 + c] = look.ballColor[k][c]; }
     for (int c = 0; c < 4; ++c) rest[108 + c] = four[c];
     rest[112] = share_;
+    rest[113] = look.shape == 33 ? 1.f : 0.f; // the easter egg: nothing of the cover is seen
     if (look.shape == 19) rest[108] = look.wide;
     if (look.shape == 22) rest[108] = look.worldAge;
     if (look.shape == 20) rest[108] = float(std::fmod(look.beatAt, 256.0));
@@ -460,6 +504,17 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     if (over) {
         if (!u) u = rhi_->nextResourceUpdateBatch(); // the wall of screens has been drawn already and took the other one with it
         over->upload(u, *this, out_);
+    }
+    // The easter egg's film part: alone, the particles are not worked out at all.
+    const bool egg = filmOk_ && look.shape == 33, filmAlone = egg && look.film > 0.999f;
+    if (filmAlone) {
+        film_.prepare(cb, u, look.filmAt, look.filmFade, output_, 1.f);
+        if (u) { cb->resourceUpdate(u); u = nullptr; }
+        cb->beginPass(target, Qt::black, {1.f, 0});
+        film_.draw(cb);
+        if (over) over->draw(cb);
+        cb->endPass();
+        return;
     }
     cb->beginComputePass(u);
     cb->setComputePipeline(sim_.get());
@@ -496,7 +551,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     };
     particles(mask_.get(), hide_.get(), 1);
     if (lights) { cb->setGraphicsPipeline(lay_.get()); cb->setShaderResources(laySrb_.get()); cb->draw(3); }
-    if (lights && look.world > 0.002f && (look.shape == 28 || look.shape == 31)) { cb->setGraphicsPipeline(pane_.get()); cb->setShaderResources(paneSrb_.get()); cb->draw(3); }
+    if (lights && look.world > 0.002f && (look.shape == 28 || look.shape == 31 || look.shape == 33)) { cb->setGraphicsPipeline(pane_.get()); cb->setShaderResources(paneSrb_.get()); cb->draw(3); }
     particles(draw_.get(), dots_.get(), 0);
     cb->endPass();
 
@@ -518,11 +573,16 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     cb->draw(3);
     cb->endPass();
 
+    QRhiResourceUpdateBatch* fu = nullptr;
+    if (egg && look.film > 0.001f) film_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
+    else if (filmOk_) film_.bake(cb, fu); // its clouds, a little at a time from the start, so they are there when the song is (about 3 s)
+    if (fu) cb->resourceUpdate(fu);
     cb->beginPass(target, Qt::black, {1.f, 0});
     cb->setViewport(QRhiViewport(0, 0, float(out_.width()), float(out_.height())));
     cb->setGraphicsPipeline(final_.get());
     cb->setShaderResources(finalSrb_.get());
     cb->draw(3);
+    if (egg && look.film > 0.001f) film_.draw(cb);
     if (over) over->draw(cb);
     cb->endPass();
 }

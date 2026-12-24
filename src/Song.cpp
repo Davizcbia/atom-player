@@ -1,4 +1,9 @@
 #include "Song.h"
+#include "Ear.h"
+#include "Players.h"
+#include <windows.h>
+#include <algorithm>
+#include <chrono>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Media.Control.h>
@@ -20,6 +25,40 @@ template <class Op> bool done(const Op& op, int ms)
 }
 }
 
+// A music program that tells Windows' media controls nothing (some versions of QQ Music, NetEase Cloud Music and Kugou): what it
+// writes into its window title while it sounds. Only programs of Players.h, and only while one of them sounds.
+static Song fromWindowTitle()
+{
+    Song out;
+    for (const Sounding& s : soundingPrograms(true)) {
+        const Player* p = playerOfExe(s.name);
+        if (!p || p->order < 0 || !s.active) continue;
+        struct Look { DWORD pid; const Player* p; Song* out; std::wstring exe; } look{DWORD(s.pid), p, &out, s.name};
+        EnumWindows([](HWND w, LPARAM l) -> BOOL {
+            auto* k = reinterpret_cast<Look*>(l);
+            if (!IsWindowVisible(w) && !IsIconic(w)) return TRUE;
+            DWORD pid = 0;
+            GetWindowThreadProcessId(w, &pid);
+            wchar_t name[512] = L"";
+            if (!GetWindowTextW(w, name, 512)) return TRUE;
+            // The window may belong to another process of the same program (they often have several).
+            bool same = pid == k->pid;
+            if (!same) if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                wchar_t path[1024]; DWORD n = 1024;
+                if (QueryFullProcessImageNameW(h, 0, path, &n)) { const wchar_t* f = wcsrchr(path, L'\\'); same = !_wcsicmp(f ? f + 1 : path, k->exe.c_str()); }
+                CloseHandle(h);
+            }
+            if (!same) return TRUE;
+            QString song, artist;
+            if (!songFromTitle(*k->p, QString::fromWCharArray(name), &song, &artist)) return TRUE;
+            k->out->title = song; k->out->artist = artist; k->out->playing = true; k->out->byTitle = true; k->out->from = QString::fromUtf8(k->p->name);
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&look));
+        if (!out.title.isEmpty()) break;
+    }
+    return out;
+}
+
 Song currentSong()
 {
     Song out;
@@ -29,13 +68,17 @@ Song currentSong()
         GlobalSystemMediaTransportControlsSession pick{nullptr};
         for (const auto& s : asked.GetResults().GetSessions()) {
             const QString id = QString::fromStdWString(std::wstring(s.SourceAppUserModelId()));
-            if (!id.contains("AppleMusic", Qt::CaseInsensitive) && !id.contains("AMPlayer", Qt::CaseInsensitive)) continue;
+            static const QString only = qEnvironmentVariable("ATOM_SONG"); // tests: only this program, though others play
+            if (!only.isEmpty() && !id.contains(only, Qt::CaseInsensitive)) continue;
+            const Player* who = playerOfApp(id);
+            if (!who) continue; // a browser, a video: not followed
             const auto info = s.GetPlaybackInfo();
             const bool on = info && info.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
             // What plays comes first; when nothing does, the official program before the own player.
             const bool official = id.contains("AppleMusic", Qt::CaseInsensitive);
-            if (!pick || (on && !out.playing) || (on == out.playing && official)) { pick = s; out.playing = on; }
+            if (!pick || (on && !out.playing) || (on == out.playing && official)) { pick = s; out.playing = on; out.from = QString::fromUtf8(who->name); }
         }
+        if (!pick || !out.playing) { const Song t = fromWindowTitle(); if (!t.title.isEmpty() && (!pick || t.playing)) return t; }
         if (!pick) return out;
         const auto told = pick.TryGetMediaPropertiesAsync();
         if (!done(told, 3000)) { out.late = true; return out; }
@@ -44,6 +87,16 @@ Song currentSong()
         out.title = QString::fromStdWString(std::wstring(p.Title()));
         out.artist = QString::fromStdWString(std::wstring(p.Artist()));
         try { for (const auto& g : p.Genres()) out.genre += QString::fromStdWString(std::wstring(g)) + ' '; } catch (const hresult_error&) {} // most players leave it out
+        try { // where it is: as of when the player last said so, and on from there while it plays
+            const auto line = pick.GetTimelineProperties();
+            const double end = std::chrono::duration<double>(line.EndTime() - line.StartTime()).count();
+            if (end > 1) {
+                double at = std::chrono::duration<double>(line.Position() - line.StartTime()).count();
+                if (out.playing) at += std::chrono::duration<double>(winrt::clock::now() - line.LastUpdatedTime()).count();
+                out.position = std::clamp(at, 0.0, end);
+                out.length = end;
+            }
+        } catch (const hresult_error&) {}
         if (!p.Thumbnail()) return out;
         out.late = true; // until it is all here
         const auto opened = p.Thumbnail().OpenReadAsync();

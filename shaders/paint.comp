@@ -33,7 +33,7 @@ layout(std140, binding = 3) uniform U {
     vec4 ball[6];  // balls of light in the dust: where, how large
     vec4 ballC[6]; // their colours
     vec4 twins;    // the two galaxies: open, rolled over, lit, white
-    vec4 few;      // how many of all particles there are
+    vec4 few;      // how many of all particles there are; y: the easter egg, where nothing of the cover is seen
 } u;
 
 const float FAINT = 0.04; // 0.025 until round 27: nobody sees the difference, a twentieth less to do
@@ -439,7 +439,8 @@ void paint(vec4 ipos, vec4 ivel, vec4 col0, vec4 col1, vec3 home)
         float own1 = dot(col, vec3(0.2126, 0.7152, 0.0722));
         col = mix(col, mix(mine, vec3(0.92, 0.96, 1.0), u.world.y > 28.5 ? 0.12 : 0.75) * (u.world.y > 31.5 ? 0.17 : u.world.y > 28.5 ? 0.30 : u.world.y > 27.5 ? 0.45 : 1.0) * (0.10 + 1.1 * sqrt(max(own1, 0.0))) * BODY, u.own.x);
     } else if (kind > 0.5) col *= mix(1.0, code == 1.0 ? 0.0 : 0.018, u.own.x);
-    if (code < 0.5 && (u.world.y > 29.5 || (u.world.y > 26.5 && u.world.y < 27.5))) col *= 1.0 - u.own.x; // the cover's dust: one would see that it fills a box
+    if (code < 0.5 && (u.world.y > 29.5 || (u.world.y > 26.5 && u.world.y < 27.5))) col *= 1.0 - u.own.x;
+    if (u.few.y > 0.5 && code < 4.5) col = vec3(0.0); // the easter egg (I'll Come Running): only its own dust // the cover's dust: one would see that it fills a box
     if (kind > 0.5 && u.logo.w >= 0.5 && u.world.y > 26.5 && u.world.y < 27.5) col *= 0.0; // the rope has sparks of its own
     if (kind > 0.5 && u.logo.w < 0.5 && u.world.y > 26.5 && u.world.y < 27.5) { // what flies into the ring (or is thrown off) is dark until it is nearly there
         vec3 gone = ipos.xyz - home * vec3(u.sun.w, u.sun.w, u.own.z) - vec3(0.0, u.own.y, 0.0);

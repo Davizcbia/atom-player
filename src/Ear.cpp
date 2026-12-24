@@ -1,5 +1,6 @@
 #include <vector>
 #include "Ear.h"
+#include "Players.h"
 #include <windows.h>
 #include <audioclient.h>
 #include <audioclientactivationparams.h>
@@ -84,8 +85,7 @@ std::vector<Sounding> soundingPrograms(bool musicOnly)
         v->GetMasterVolume(&s.volume);
         std::wstring low = s.name;
         for (wchar_t& ch : low) ch = towlower(ch);
-        const bool music = low == L"applemusic.exe" || low == L"amplibraryagent.exe" || low == L"amplayer.exe"
-            || (low == L"msedgewebview2.exe" && ofAmPlayer(pid)) || (!test.empty() && low == test); // ATOM_EAR: one more program, for tests
+        const bool music = playerOfExe(low) || (low == L"msedgewebview2.exe" && ofAmPlayer(pid)) || (!test.empty() && low == test); // ATOM_EAR: one more program, for tests
         if (music || !musicOnly) out.push_back(s);
     }
     return out;
@@ -107,6 +107,16 @@ void Ear::stop()
 
 void Ear::say(const QString& s) { std::scoped_lock hold(lock_); state_ = s; }
 QString Ear::state() { std::scoped_lock hold(lock_); return state_; }
+
+int Ear::lows(float* out, int n, double* lastAt, int band)
+{
+    std::scoped_lock hold(lock_);
+    if (ringN_ < n) return ringN_;
+    const float* ring = ring_[std::clamp(band, 0, 2)];
+    for (int k = 0; k < n; ++k) out[k] = ring[(ringHead_ - n + k + kRing) % kRing];
+    *lastAt = ringAt_;
+    return n;
+}
 
 Features Ear::take()
 {
@@ -159,6 +169,7 @@ bool Ear::listen(unsigned long pid)
     say(QStringLiteral("listening to %1").arg(QString::fromStdWString(programName(pid))));
     l1_ = l2_ = m1_ = m2_ = h1_ = sL_ = sM_ = sH_ = sA_ = long_ = pL_ = pM_ = pH_ = pA_ = dL_ = dA_ = 0;
     filled_ = 0;
+    { std::scoped_lock hold(lock_); ringN_ = 0; }
     beats_.reset();
     std::vector<float> mono;
     int turns = 0;
@@ -169,14 +180,20 @@ bool Ear::listen(unsigned long pid)
             BYTE* data = nullptr;
             UINT32 frames = 0;
             DWORD flags = 0;
-            if (FAILED(hr = taker->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
+            UINT64 where = 0, when = 0;
+            if (FAILED(hr = taker->GetBuffer(&data, &frames, &flags, &where, &when))) break;
             mono.assign(frames, 0.f);
             if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && data) {
                 const float* s = reinterpret_cast<const float*>(data);
                 for (UINT32 i = 0; i < frames; ++i) mono[i] = (s[i * 2] + s[i * 2 + 1]) * 0.5f;
             }
             taker->ReleaseBuffer(frames);
-            feed(mono.data(), int(frames)); // the samples end here
+            LARGE_INTEGER c, f;
+            QueryPerformanceCounter(&c);
+            QueryPerformanceFrequency(&f);
+            const double now = double(c.QuadPart) / double(f.QuadPart);
+            const double start = when && !(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) ? double(when) * 1e-7 : now - double(frames) / kRate; // as the counter, in 100 ns
+            feed(mono.data(), int(frames), start); // the samples end here
         }
         if (FAILED(hr)) break;
         if (++turns % 300 == 0) { // still the one that sounds?
@@ -189,7 +206,7 @@ bool Ear::listen(unsigned long pid)
     return true;
 }
 
-void Ear::feed(const float* mono, int frames)
+void Ear::feed(const float* mono, int frames, double start)
 {
     static const float aL = 1 - std::exp(-6.2831853f * 150 / kRate), aM = 1 - std::exp(-6.2831853f * 2500 / kRate), aH = 1 - std::exp(-6.2831853f * 5000 / kRate);
     beats_.feed(mono, frames);
@@ -202,7 +219,7 @@ void Ear::feed(const float* mono, int frames)
         sL_ += l2_ * l2_; sM_ += mid * mid; sH_ += high * high; sA_ += x * x;
         if (++filled_ >= kRate / 100) {
             const float n = float(filled_);
-            hop(std::sqrt(sL_ / n), std::sqrt(sM_ / n), std::sqrt(sH_ / n), std::sqrt(sA_ / n));
+            hop(std::sqrt(sL_ / n), std::sqrt(sM_ / n), std::sqrt(sH_ / n), std::sqrt(sA_ / n), start + double(i + 1) / kRate);
             sL_ = sM_ = sH_ = sA_ = 0;
             filled_ = 0;
         }
@@ -211,7 +228,7 @@ void Ear::feed(const float* mono, int frames)
 
 // A hundredth of a second. Everything is measured against the loudest of the last while, so the
 // volume the music is played at makes no difference. The drums and the beat are found by Beats.
-void Ear::hop(float low, float mid, float high, float all)
+void Ear::hop(float low, float mid, float high, float all, double at)
 {
     auto against = [](float v, float& peak) { peak = std::max({v, peak * 0.9996f, 1e-7f}); return std::min(1.f, v / peak); }; // about 25 s
     const float b = against(low, pL_), m = against(mid, pM_), h = against(high, pH_), a = against(long_ += (all - long_) * 0.09f, pA_); // loudness as felt, not the peaks of each stroke
@@ -230,4 +247,10 @@ void Ear::hop(float low, float mid, float high, float all)
     now_.sure = o.sure;
     now_.four = o.four;
     now_.level = long_;
+    ring_[0][ringHead_] = low;
+    ring_[1][ringHead_] = mid;
+    ring_[2][ringHead_] = high;
+    ringHead_ = (ringHead_ + 1) % kRing;
+    ringN_ = std::min(ringN_ + 1, kRing);
+    ringAt_ = at;
 }

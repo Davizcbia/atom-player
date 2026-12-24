@@ -3,6 +3,8 @@
 #include "Cover.h"
 #include "Screen.h"
 #include "Solid.h"
+#include "Film.h"
+#include <QImage>
 #include <QMatrix4x4>
 #include <QSize>
 #include <memory>
@@ -33,6 +35,13 @@ public:
     void setCover(const CoverData& cover); // particles fly from the old cover to this one
     void setLogos(const std::vector<Logo>& logos); // only the marks, while everything goes on
     void setSigns(const Signs& signs) { solid_.setSigns(signs.sheet); }
+    // The easter egg's earth and moon (pane.frag): rgb the earth by day, a its clouds; rgb the moon, a how high its ground is.
+    void setWorlds(const QImage& earth, const QImage& moon) { pendingEarth_ = earth; pendingMoon_ = moon; }
+    bool hasWorlds() const { return worlds_; }
+    // The first easter egg takes its timing from egg/comerunnin.bin.
+    bool useFilm(const QString& path, bool quick);
+    bool hasFilm() const { return filmOk_; }
+    const Film& film() const { return film_; }
     void frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& look, float dt, Over* over = nullptr);
     int count() const { return count_; }
     QString error;
@@ -57,11 +66,18 @@ private:
     Own<QRhiSampler> sampler_;
     Own<QRhiTexture> accum_, level_[5], glow_, body_, logo_;
     Solid solid_;
+    Film film_;
+    bool filmOk_ = false;
     // Light that is no particles, drawn half as large and laid behind everything.
     Own<QRhiBuffer> lightU_, layU_;
     Own<QRhiTexture> light_;
     Own<QRhiTextureRenderTarget> lightRt_;
     Own<QRhiShaderResourceBindings> lightSrb_, laySrb_, paneSrb_;
+    Own<QRhiTexture> earth_, moon_; // a single dark point each until setWorlds
+    Own<QRhiSampler> around_;       // goes round from east to west
+    QImage pendingEarth_, pendingMoon_;
+    bool worlds_ = false;
+    void bindPane();
     Own<QRhiGraphicsPipeline> lightUp_, lay_, pane_; // pane_: sharp lines and glass, see pane.frag
     bool lightData(const Look& look, const QMatrix4x4& whole, const QMatrix4x4& view, const QVector3D& eye, float* to) const; // false: there is none
     void bindSolid();

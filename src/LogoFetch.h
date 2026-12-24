@@ -1,8 +1,9 @@
 #pragma once
+#include <QByteArray>
 #include <QString>
 #include <QStringList>
 
-// The artist's own marks, looked up on the net: the only thing this program asks the net for (the user agreed on
+// The artist's own marks, looked up on the net (the only other thing asked for is a missing cover, below) (the user agreed on
 // 2026-12-18 and 2026-12-19; free places only, no account). All of these are asked, for an artist has often two marks, the
 // name and an emblem: TheAudioDB, Wikipedia and its picture library, Monstercat's wiki, the artist's own site (its
 // address comes from MusicBrainz; where that knows none, the usual ones are tried and must lead to the artist's known pages).
@@ -21,3 +22,8 @@ bool logosAsked(const QString& who);          // nothing more to find out for no
 int fetchLogos(const QString& who, QString* note = nullptr, bool quick = false); // how many new ones
 bool logoIsFetched(const QString& file); // by this program, not put there by the user
 void logoWasUsed(const QString& file);   // keeps it from being the first to go when the folder is full
+
+// The cover of a song whose program shows none (the user agreed on 2026-12-20): Apple's shop search, then Deezer's, both free
+// and without an account. They are sent the song's name and artist, nothing else. Only a result with the same name and artist is
+// taken. Kept in memory for this run, never on the disk. Blocks for some seconds; empty: none.
+QByteArray fetchCover(const QString& title, const QString& artist, QString* note = nullptr);

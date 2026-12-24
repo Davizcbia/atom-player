@@ -1,15 +1,19 @@
 // Tells Windows it plays some songs, the way players really do it: the name first, the cover later, or a note, or none.
 // For testing how Atom Player follows. No sound, nothing to see. AMPlayerFake.exe <folder with a.png b.png note.png>
+// AMPlayerFake.exe <folder> song <wav> <from> <lie ms> <seconds> [title] [artist] [length s]: plays the wav (the easter egg's song, cut at `from` s), and tells
+// Windows where in the song it is, `lie` ms off on purpose: for testing how the easter egg keeps to the music.
 #include <QFile>
 #include <QGuiApplication>
 #include <QTimer>
 #include <QWindow>
 #include <windows.h>
+#include <mmsystem.h>
 #include <SystemMediaTransportControlsInterop.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <chrono>
 #include <cstdio>
 namespace M = winrt::Windows::Media;
 using namespace winrt::Windows::Storage;
@@ -47,6 +51,51 @@ int main(int n, char** v)
         std::printf("told: %ls, %s\n", title, file ? file : "no cover"); std::fflush(stdout);
     };
     auto at = [&](int ms, auto what) { QTimer::singleShot(ms, &app, what); };
+    if (app.arguments().value(2) == QLatin1String("song")) {
+        using namespace std::chrono;
+        const QStringList a = app.arguments();
+        static std::wstring wav = a.value(3).toStdWString();
+        const double from = a.value(4).toDouble(), lie = a.value(5).toDouble() / 1000;
+        const int length = a.value(6).toInt(), whole = a.size() > 9 ? a[9].toInt() : 222;
+        static const std::wstring title = (a.size() > 7 ? a[7] : QStringLiteral("I'll Come Runnin")).toStdWString(), artist = (a.size() > 8 ? a[8] : QStringLiteral("ILLENIUM, MAKO & Zeds Dead")).toStdWString();
+        static auto start = steady_clock::now();
+        const bool silent = a.value(5) == QLatin1String("x"); // tells no position at all, as some players
+        auto line = [&c, from, lie, silent, whole] {
+            if (silent) return;
+            const double pos = from + duration<double>(steady_clock::now() - start).count() + lie;
+            M::SystemMediaTransportControlsTimelineProperties t;
+            t.StartTime(seconds(0)); t.EndTime(seconds(whole)); t.MinSeekTime(seconds(0)); t.MaxSeekTime(seconds(whole));
+            t.Position(duration_cast<winrt::Windows::Foundation::TimeSpan>(duration<double>(pos)));
+            c.UpdateTimelineProperties(t);
+            std::printf("position %.3f\n", pos); std::fflush(stdout);
+        };
+        at(0, [&, line] {
+            tell(title.c_str(), artist.c_str(), "a.png", true);
+            PlaySoundW(wav.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+            start = steady_clock::now();
+            line();
+        });
+        QTimer every;
+        QObject::connect(&every, &QTimer::timeout, line);
+        every.start(2000); // players tell it only now and then
+        at(length * 1000, [&] { PlaySoundW(nullptr, nullptr, 0); app.quit(); });
+        return app.exec();
+    }
+    if (app.arguments().value(2) == QLatin1String("egg")) { // the easter egg's song, 30 s into it, with where it is; then another
+        using namespace std::chrono;
+        auto line = [&](double pos) {
+            M::SystemMediaTransportControlsTimelineProperties t;
+            t.StartTime(seconds(0)); t.EndTime(seconds(214)); t.MinSeekTime(seconds(0)); t.MaxSeekTime(seconds(214));
+            t.Position(duration_cast<winrt::Windows::Foundation::TimeSpan>(duration<double>(pos)));
+            c.UpdateTimelineProperties(t);
+        };
+        at(0, [&] { tell(L"I\u2019ll Come Running", L"ILLENIUM, Zeds Dead & Mako", "a.png", true); line(30); });
+        at(10000, [&] { line(40); });
+        at(20000, [&] { line(95); }); // and on, as if one had moved it
+        at(30000, [&] { tell(L"Other Song", L"Tester B", "b.png", true); });
+        at(40000, [&] { app.quit(); });
+        return app.exec();
+    }
     at(0, [&] { tell(L"Not Playing", L"", "note.png", false); });
     at(4000, [&] { tell(L"One", L"Tester A", "a.png", true); });
     at(12000, [&] { tell(L"Two", L"Tester B", "a.png", true); });      // still the cover of the last song ...
