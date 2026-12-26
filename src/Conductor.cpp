@@ -1338,6 +1338,16 @@ void Conductor::step(double dt, const Features& heard)
     look.pitch = std::clamp(std::sin(t * 0.13f + 0.7f) * 0.045f + (scene_ == Scene::Sand || scene_ == Scene::Bowl || scene_ == Scene::Hole ? 0.05f : 0.f) + shake_ * 0.015f * std::sin(t * 83) + userPitch_, -0.40f, 0.40f);
     const float far = scene_ == Scene::Form ? 1.f : 1.06f;
     look.distance = towards(look.distance, 4.6f * far * userZoom_ - punch_ - 0.55f * build_, dt, 0.12); // a build draws us in
+    if (asked_.on && !later_) {
+        leave_ += dt;
+        const float x = float(std::min(1.0, leave_ / 0.45));
+        look.dim = std::max(look.dim, x * x * (3 - 2 * x));
+        if (leave_ > 0.47) {
+            const Asked a = asked_;
+            straight_ = true;
+            egg(true, a.at >= 0 && a.wall <= 0 && a.playing ? a.at + leave_ : a.at, a.playing, a.wall, a.length);
+        }
+    }
     if (egg_) {
         running(dt, f);
         // Put forward or back: the picture comes up out of the dark at the new place instead of jumping there.
@@ -1384,6 +1394,13 @@ void Conductor::eggMoved(double at, double wall)
 
 void Conductor::egg(bool on, double at, bool playing, double wall, double length)
 {
+    if (on && !egg_ && !straight_) {
+        if (!asked_.on) leave_ = 0;
+        asked_ = {true, playing, at, wall, length};
+        return;
+    }
+    asked_ = {};
+    straight_ = false;
     if (on && !egg_) {
         egg_ = true;
         eggFixed_ = eggHeard_ = false;
@@ -1455,8 +1472,8 @@ void Conductor::running(double dt, const Features& f)
         look.sign = look.core = look.build = look.melt = look.solid = look.dim = look.flash = look.white = 0;
         look.yaw = look.pitch = 0;
         look.filmAt = show_;
-        look.film = smooth(0.0, eggWhich_ == 1 && show_ - eggAge_ < -50 ? 2.4 : 0.8, eggAge_); // from the song's beginning the scene before melts slowly into the dark where the two angels are
-        look.filmFade = 1.f - smooth(whole + off - 4.0, whole + off - 0.3, show_);
+        look.film = 1; // out of the dark, slower at the song's beginning, where the two angels are
+        look.filmFade = smooth(0.0, eggWhich_ == 1 && show_ - eggAge_ < -50 ? 2.4 : 0.8, eggAge_) * (1.f - smooth(whole + off - 4.0, whole + off - 0.3, show_));
         return;
     }
     if (eggFixed_) show_ += dt;
@@ -1530,9 +1547,9 @@ void Conductor::running(double dt, const Features& f)
     const double ft = filmRecAt(S - 672.5); // the song's time to the recording's (they are a few ms apart in places)
     look.filmAt = ft;
     eggAge_ += dt;
-    look.film = smooth(0.0, 0.6, eggAge_); // the film draws all of the song (before the recording: as YouTube has it)
+    look.film = 1; // the film draws all of the song (before the recording: as YouTube has it)
     const double end = (songLength_ > 1 ? songLength_ : 222.14) - kFilmStart;
-    look.filmFade = 1.f - smooth(end - 3.0, end - 0.3, ft);
+    look.filmFade = smooth(0.0, 0.6, eggAge_) * (1.f - smooth(end - 3.0, end - 0.3, ft));
 
     // Where the earth and the moon are, how large, and where their light comes from: measured on frames of the recording
     // (half the window's height is 1; x to the right, y up; light: z towards us). See pane.frag for what is drawn with them.

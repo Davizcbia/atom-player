@@ -69,13 +69,13 @@ Remixes and other versions do not start them. All three are drawn by code in rea
 
 Windows 10 or 11 (64-bit) and a DirectX 11 graphics card; a dedicated one is recommended.
 
-1. Download `AtomPlayer-0.2.0-win-x64.zip` from [Releases](../../releases/latest) and unzip it anywhere.
+1. Download `AtomPlayer-0.2.1-win-x64.zip` from [Releases](../../releases/latest) and unzip it anywhere.
 2. Start `AtomPlayer.exe` and play something. You can also drop any picture onto the window.
 3. If Windows says a DLL is missing, run `vc_redist.x64.exe` from the folder once.
 
 The app is not code-signed, so SmartScreen may warn about an unknown publisher: choose *More info → Run anyway*.
 
-Coming from 0.1.0: that version cannot update itself, so unzip 0.2.0 by hand. Copy your `settings.ini` and `logos` folder over if you want to keep them.
+Coming from 0.1.0: that version cannot update itself, so unzip the new one by hand. Copy your `settings.ini` and `logos` folder over if you want to keep them.
 
 ### Keys
 
@@ -151,13 +151,13 @@ Remix 和其他版本不会触发。三个都是代码实时画的，参考了 S
 
 需要 64 位的 Windows 10 或 11，和支持 DirectX 11 的显卡，建议独立显卡。
 
-1. 在 [Releases](../../releases/latest) 下载 `AtomPlayer-0.2.0-win-x64.zip`，解压到任意位置。
+1. 在 [Releases](../../releases/latest) 下载 `AtomPlayer-0.2.1-win-x64.zip`，解压到任意位置。
 2. 打开 `AtomPlayer.exe`，然后放歌。也可以直接把任意图片拖进窗口。
 3. 提示缺少 DLL 时，运行一次文件夹里的 `vc_redist.x64.exe`。
 
 程序没有代码签名，SmartScreen 可能提示“未知发布者”，点“更多信息 → 仍要运行”即可。
 
-从 0.1.0 升级：旧版还不会自己更新，请手动解压 0.2.0。想保留设置和 logo，把 `settings.ini` 和 `logos` 文件夹复制过来。
+从 0.1.0 升级：旧版还不会自己更新，请手动解压新版。想保留设置和 logo，把 `settings.ini` 和 `logos` 文件夹复制过来。
 
 ### 按键
 

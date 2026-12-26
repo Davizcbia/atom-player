@@ -124,10 +124,14 @@ public:
     void eggMoved(double at, double wall);
     double eggHeard() const { return heard_; }
     // Which song it is: 0 I'll Come Runnin', 1 Good Things Fall Apart vs. Sad Songs, 2 Good Things Fall Apart (Live Edit), 3 Go Back. Before egg(true).
-    void eggSong(int which) { if (which != eggWhich_ && egg_) egg(false); eggWhich_ = which; }
+    void eggSong(int which) { if (which != eggWhich_ && egg_) { egg(false); straight_ = true; } eggWhich_ = which; }
     int eggSong() const { return eggWhich_; }
-    void eggTest(double from) { egg(true, -1); eggFixed_ = true; show_ = from; } // pictures: the show's own clock from there, nothing heard moves it
+    void eggTest(double from) { straight_ = true; egg(true, -1); eggFixed_ = true; show_ = from; } // pictures: the show's own clock from there, nothing heard moves it
     bool egging() const { return egg_; }
+    // An easter egg does not cut in: what is there goes dark first (step), and while the program's own opening runs it waits for that.
+    // What is said of its song meanwhile is kept (asked_), so it comes in at the right place.
+    void eggLater(bool later) { later_ = later; }
+    bool eggWaits() const { return asked_.on; }
     void setAspect(float wide) { aspect_ = wide; } // the window's width by its height
     double eggTime() const { return show_; }
     // By hand: never so far round that the side of the subject or a large empty part of the picture shows, and back to the front
@@ -148,6 +152,9 @@ private:
     void enter(Scene s);
     void running(double dt, const Features& f);
     int eggWhich_ = 0;
+    struct Asked { bool on = false, playing = true; double at = -1, wall = -1, length = 0; } asked_;
+    bool later_ = false, straight_ = false; // straight_: at once (from one egg to another, pictures)
+    double leave_ = 0;
     bool egg_ = false, eggFixed_ = false, eggHeard_ = false; // eggHeard_: a drop came (drop() or a sudden loud bass)
     double show_ = 0, heard_ = 0, eggOff_ = 610.8, eggHold_ = 0, sinceEggDrop_ = 99, eggAge_ = 0; // heard_: how far into the song, by the player when it says, else by the clock
     int eggDrops_ = 0, pulseN_ = 0, flickN_ = 0;

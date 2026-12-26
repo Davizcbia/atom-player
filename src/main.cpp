@@ -336,19 +336,19 @@ struct Show {
     bool told_ = false, worldsAsked_ = false;
     // The start: a wall of sand stands while everything is loaded, then the wind takes it and the program's mark is left.
     // At most two seconds from the first picture on (kStart). What arrives meanwhile (the song's cover) waits for the end.
-    static constexpr double kStart = 2.0, kWind = 1.45, kStill = 0.25;
+    static constexpr double kStart = 2.0, kWind = 1.45, kStill = 0.25, kSeen = 0.45;
     struct { bool on = false, ready = false, hurry = false; double age = 0, readyAge = 0, st = -1, rate = 0; } sand;
     std::unique_ptr<std::pair<CoverData, QString>> held;
-    void startSand() { sand = {}; sand.on = true; }
+    void startSand() { sand = {}; sand.on = true; conductor.eggLater(true); }
     void hurrySand() { sand.hurry = true; }
     void stepSand(double dt)
     {
         if (!sand.on) return;
-        if (conductor.egging()) sand.st = kWind * 2; // the easter egg has the picture
         sand.age += dt;
         if (sand.st < 0 && sand.ready && sand.age >= sand.readyAge + 0.05 && (sand.age >= kStill || sand.hurry)) { sand.st = 0; sand.rate = kWind / std::clamp(kStart - sand.age, 0.6, kWind); say(QStringLiteral("start: the wind after %1 s").arg(sand.age, 0, 'f', 2)); }
         else if (sand.st >= 0) sand.st += dt * (sand.hurry ? std::max(sand.rate, kWind / 0.35) : sand.rate);
-        if (sand.st >= kWind && held) { // on to the song at once
+        if (sand.st >= kWind + kSeen) conductor.eggLater(false); // an easter egg comes after the opening, never into it: the mark is seen first
+        if (sand.st >= kWind && held && !conductor.eggWaits()) { // on to the song at once
             const auto next = std::move(held);
             say("start: over, the cover that waited");
             use(std::move(next->first), next->second);
@@ -644,6 +644,7 @@ struct Show {
         return f;
     }
     double syncAge_ = 0, followAge_ = 0, newSince_ = 0; // newSince_: what sounded before that is from before the song was moved
+    bool eggSeen_ = false;
     int followed_ = -1;                                 // which egg's song
     struct Heard2 { Follow::Say say; double at = 0, kept = -1; int which = -1; };
     std::shared_ptr<Follow> follow_ = std::make_shared<Follow>();
@@ -659,6 +660,7 @@ struct Show {
         if (sanding()) { const float level = last.level; last = Features{}; last.level = level; } // nothing moves to the music under the sand
         beats += last.hit > 0;
         conductor.step(dt, last);
+        if (conductor.egging() != eggSeen_) { eggSeen_ = !eggSeen_; say(eggSeen_ ? QStringLiteral("easter egg: begins") : QStringLiteral("easter egg: over")); }
         // The easter egg keeps to the song. Five times a second, on another thread: does the sound still belong where the clock is (Follow)? And
         // every half second, as long as it does: how many milliseconds off is it (match).
         const SongSound& sound = conductor.eggSong() == 3 ? stage.goBack().song() : conductor.eggSong() ? stage.phoenix().song(conductor.eggSong()) : stage.film();
@@ -1061,7 +1063,7 @@ private:
                 Song s = currentSong();
                 const double wall = nowSeconds();
                 if (eggOn >= 0 && !s.playing && eggOf(s) == eggOn) { // paused: its clock stands
-                    QMetaObject::invokeMethod(this, [this, at = s.position, wall, len = s.length] { if (show_.conductor.egging()) show_.conductor.egg(true, at, false, wall, len); }, Qt::QueuedConnection);
+                    QMetaObject::invokeMethod(this, [this, at = s.position, wall, len = s.length] { if (show_.conductor.egging() || show_.conductor.eggWaits()) show_.conductor.egg(true, at, false, wall, len); }, Qt::QueuedConnection);
                     continue;
                 }
                 if (s.title.isEmpty() || (!s.playing && !shown.isEmpty())) continue; // paused: what is shown stays (two players open: not over to the other one's song and back)
@@ -1069,7 +1071,7 @@ private:
                 if (s.key() != name) { name = s.key(); seen.clear(); since.restart(); }
                 if (const int which = eggOf(s); which >= 0 || eggOn >= 0) { // the easter egg: on while that song plays, with where it is
                     eggOn = which;
-                    QMetaObject::invokeMethod(this, [this, which, egg = which >= 0, at = s.position, playing = s.playing, wall, len = s.length] { if (show_.options.pictures.isEmpty() && !show_.options.fake) { if (egg) show_.conductor.eggSong(which); if (egg && !show_.conductor.egging()) say(QStringLiteral("easter egg: %2, at %1 s").arg(at, 0, 'f', 1).arg(QLatin1String(eggName(which)))); show_.conductor.egg(egg, at, playing, wall, len); } }, Qt::QueuedConnection);
+                    QMetaObject::invokeMethod(this, [this, which, egg = which >= 0, at = s.position, playing = s.playing, wall, len = s.length] { if (show_.options.pictures.isEmpty() && !show_.options.fake) { if (egg) show_.conductor.eggSong(which); if (egg && !show_.conductor.egging() && !show_.conductor.eggWaits()) say(QStringLiteral("easter egg: %2, at %1 s").arg(at, 0, 'f', 1).arg(QLatin1String(eggName(which)))); show_.conductor.egg(egg, at, playing, wall, len); } }, Qt::QueuedConnection);
                 }
                 const bool fresh = s.key() != shown, twice = !s.picture.isEmpty() && s.picture == seen; // seen twice: not in the middle of changing
                 seen = s.picture;
