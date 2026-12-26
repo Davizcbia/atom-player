@@ -16,6 +16,7 @@ public:
     bool frame(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const QSize& size, const Look& look, const QMatrix4x4& camera, const QVector3D& eye, float time);
     QRhiTexture* picture() const { return on_ ? out_.get() : black_.get(); }
     bool on() const { return on_; }
+    void setSamples(int n) { if (n != wanted_) { wanted_ = n; if (out_) again_ = true; } } // anti-aliasing: 1, 2, 4, 8 (as far as the card can)
 
 private:
     template <class T> using Own = std::unique_ptr<T>;
@@ -34,5 +35,6 @@ private:
     QByteArray pendingSigns_;
     float exposure_ = 1, last_ = 0;
     double idle_ = 0;
-    bool on_ = false, fresh_ = true;
+    bool on_ = false, fresh_ = true, again_ = false; // again_: its picture has to be made anew
+    int wanted_ = 4;
 };

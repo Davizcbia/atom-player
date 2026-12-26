@@ -2,7 +2,7 @@
 #include <QString>
 #include <string>
 
-// The music programs Atom Player follows (the user's wish of 2026-12-20: all the common ones, not only Apple Music). Only
+// The music programs Atom Player follows (all the common ones, not only Apple Music). Only
 // these: never a browser, never the whole computer. One at a time: the one that sounds.
 struct Player {
     const wchar_t* exe;   // the program's file, small letters

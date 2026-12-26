@@ -1,0 +1,15 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// All the grains' light, taken out of the row of numbers it was added up in and made a picture; the numbers are 0 again for the next one.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "ph_pose.glsl"
+#include "em.glsl"
+layout(std430, binding = 4) buffer Sum { uint n[]; } sum;
+layout(binding = 5, rgba16f) uniform writeonly image2D picture;
+vec3 fire(float h) { return h < .5 ? mix(vec3(1., .185, .050), vec3(1., .330, .145), h * 2.) : mix(vec3(1., .330, .145), vec3(1., .560, .400), h * 2. - 1.); } // from the last glow to white heat
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), s = ivec2(e.pic.xy); if (p.x >= s.x || p.y >= s.y) return;
+    uint i = uint(p.y * s.x + p.x) * 3u; float I = float(sum.n[i]) / 4096., H = float(sum.n[i + 1u]) / 4096.; float S = float(sum.n[i + 2u]) / 4096.; sum.n[i] = 0u; sum.n[i + 1u] = 0u; sum.n[i + 2u] = 0u;
+    float h = I > 0. ? clamp(H / I, 0., 1.) : 0.; imageStore(picture, p, vec4(fire(h) * I, S));
+}

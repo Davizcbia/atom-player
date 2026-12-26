@@ -1,4 +1,12 @@
-earth8k.jpg     NASA Earth Observatory, Blue Marble Next Generation with topography and bathymetry, December 2004
-                (world.topo.bathy.200412.3x21600x10800.jpg, from assets.science.nasa.gov), made 8192 x 4096, nothing else changed.
-                NASA imagery, not under copyright. Credit: NASA Earth Observatory (Reto Stöckli).
+Pictures for the easter egg (I'll Come Running): the earth and the moon. Downloaded 2026-12-20, made smaller, nothing else changed.
+
+earth.jpg       NASA Earth Observatory, Blue Marble Next Generation with topography and bathymetry, December 2004
+                (world.topo.bathy.200412.3x5400x2700.jpg, from assets.science.nasa.gov). NASA imagery, not under copyright.
+                Credit: NASA Earth Observatory (Reto Stöckli).
+earth8k.jpg     The same picture, larger: world.topo.bathy.200412.3x21600x10800.jpg, downloaded 2026-12-22, made 8192 x 4096.
                 Only the ground and the sea; the clouds, the air and the light over it are worked out by the program (film_globe.glsl).
+clouds.jpg      Solar System Scope, 8k_earth_clouds.jpg (https://www.solarsystemscope.com/textures/), based on NASA imagery.
+                Licence: Creative Commons Attribution 4.0 International (CC BY 4.0). Changes: grey only, 4096 x 2048.
+moon.jpg        NASA Scientific Visualization Studio, CGI Moon Kit (svs.gsfc.nasa.gov/4720), lroc_color_poles_4k.tif:
+                Lunar Reconnaissance Orbiter Camera. NASA imagery, not under copyright. Credit: NASA's Scientific Visualization Studio.
+moonheight.jpg  The same kit, ldem_16.tif (LOLA heights), made into 8 bit, 2048 x 1024.

@@ -1,0 +1,69 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// One grain of fire after another: where it is now, and its light added to the picture (em.glsl).
+layout(local_size_x = 256) in;
+#include "ph_pose.glsl"
+#include "em.glsl"
+layout(std430, binding = 3) readonly buffer Way { vec4 w[]; } way;
+layout(std430, binding = 4) buffer Sum { uint n[]; } sum; // light, light x how hot
+layout(binding = 5) uniform sampler3D eddy; // how the air turns: a field without sources, tiled
+layout(binding = 6) uniform sampler2D deep; // how far away the bird itself is
+#include "em_grain.glsl"
+void put(vec2 q, float R, float I, float hot, float chance)
+{
+    int W = int(e.pic.x), H = int(e.pic.y), r = min(int(ceil(R * 1.9)), 30); ivec2 c = ivec2(floor(q)); float k = I * 4096.;
+    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+        ivec2 a = c + ivec2(x, y); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue;
+        vec2 d = vec2(a) + .5 - q; float g = k * (exp(-dot(d, d) / (R * R)) - .027); if (g < .4) continue; uint n = uint(g + chance), at = uint(a.y * W + a.x) * 3u;
+        atomicAdd(sum.n[at], n); atomicAdd(sum.n[at + 1u], uint(g * hot + chance));
+    }
+}
+// A spark: a grain large and bright enough to be seen by itself.
+void spark(vec2 q, float R, float I, float chance)
+{
+    int W = int(e.pic.x), H = int(e.pic.y), r = min(int(ceil(R * 1.8)), 22); ivec2 c = ivec2(floor(q)); float k = I * 4096.;
+    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+        ivec2 a = c + ivec2(x, y); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue;
+        vec2 d = vec2(a) + .5 - q; float g = k * (exp(-dot(d, d) / (R * R)) - .03); if (g < .4) continue; atomicAdd(sum.n[uint(a.y * W + a.x) * 3u + 2u], uint(g + chance));
+    }
+}
+// When we fly through the fire ourselves its sparks come at us, out of a place low in the picture, and pass by: how many there are at second t (0 .. 1), how fast, how large.
+vec3 through(float t)
+{
+    if (t > 51.6 && t < 55.6) return vec3(smoothstep(51.4, 52.8, t) * mix(.10, .007, smoothstep(53.0, 54.2, t)) * smoothstep(55.7, 55.1, t), mix(.55, .38, smoothstep(53., 54., t)), mix(1.3, 4.2, smoothstep(52.8, 54.4, t)));
+    if (t > 118. && t < 121.) return vec3(smoothstep(118., 119., t) * mix(.45, .006, smoothstep(119.2, 119.95, t)) * smoothstep(121., 120.5, t), .80, mix(1.2, 4., smoothstep(119., 120., t)));
+    if (t > 231.6 && t < 235.4) return vec3(smoothstep(231.6, 232.6, t) * mix(.12, .008, smoothstep(232.8, 234.2, t)) * smoothstep(235.4, 234.7, t), .60, mix(1.3, 3.2, smoothstep(232.8, 234.2, t)));
+    return vec3(0);
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= e.pic.z) return;
+    if (fract(float(i) * .5698403) < .05 * 600000. / e.pic.z) {
+        float T = u.a.w; vec3 now = through(T);
+        if (now.x > 0. || through(T - .5).x > 0.) {
+            vec4 h = rnd(i, 7u); float v = now.y * (.75 + .5 * h.x), n = floor(T * v + h.y), f = T * v + h.y - n; vec3 then = through(T - f / max(v, .1)); vec4 g = rnd(i, uint(int(n)) + 11u), g2 = rnd(i, uint(int(n)) + 5011u);
+            if (h.z < then.x) {
+                float z = mix(2.4, .10, f), dz = 2.3 * v / 60.; vec2 way = (g.xy - .5) * vec2(2.2, 1.7), c = vec2(.462, .47); if (T < 60. && g2.x < .14) way = vec2((g.x - .5) * .26 - .02, -.05 - .55 * g.y); vec2 p = c + way / z, p0 = c + way / (z + dz * .8);
+                vec2 q = ((p - u.eye.xy) * u.a.z / u.a.xy + .5) * e.pic.xy, q0 = ((p0 - u.eye.xy) * u.a.z / u.a.xy + .5) * e.pic.xy; if (any(lessThan(q, vec2(-12.))) || any(greaterThan(q, e.pic.xy + 12.))) return;
+                float own = g2.x * g2.x, R = then.z * e.pic.x / 1920. * (.75 + .55 * own + .42 * (.5 + own) / max(z, .14)), I = smoothstep(.12, .55, f) * smoothstep(1., .93, f) * (.35 + 1.5 * own * g2.y) * (1. + .3 * sin(T * (9. + 14. * g2.z) + g2.w * 40.)); R = clamp(R, .62, 9. * e.pic.y / 1080.);
+                int k = clamp(int(length(q - q0) / (1.4 * R)) + 1, 1, 4); for (int m = 0; m < k; m++) spark(mix(q0, q, (float(m) + .5) / float(k)), R, I / pow(float(k), .6), g2.y);
+                return;
+            }
+        }
+    }
+    // Sample the continuous feather trail in em_grain.glsl.
+    vec3 p; float I, hot, r; if (!grain(i, p, I, hot, r)) return;
+    if (p.z < .16) return; I *= smoothstep(.16, .55, p.z); vec4 o = onto(p); vec2 q = vec2(o.x / o.w * .5 + .5, .5 - o.y / o.w * .5); if (any(lessThan(q, vec2(-.01))) || any(greaterThan(q, vec2(1.01)))) return;
+    float near = textureLod(deep, vec2(q.x, q.y), 0.).r; if (near > 0. && p.z > near + .006 + .010 * near) return; // the bird is in front of it
+    float px = e.pic.x / u.a.x * u.a.z * u.c.x / p.z;
+    { float a = float((i * 3242174889u) >> 8u) / 16777216.; if (r < e.life.z * 5. && a < e.when.z) { // in whole numbers: a float of this size has only 32 steps left, and one 32nd of the fire changed at once // the light of one of them does not depend on how many there are
+        float own = fract(float(i) * .3819660), S = I / e.pic.w * (.30 + 1.9 * own * own * own), Rs = .00088 * (.70 + .75 * fract(own * 17.3)) * px, Rm = max(Rs, .62); S = 1.15 * S / (1. + .55 * S) * min(1., Rs / Rm);
+        if (S > .01) spark(q * e.pic.xy, min(Rm, 4.5 * e.pic.y / 1080.), S, own); return; } }
+    float R1 = r * px, R = max(R1, .60); I *= (R1 / R) * (R1 / R); if (I < 2e-4) return;
+    if (r > e.life.z * 5.) { float D = clamp(R1, 2.2, 10. * e.pic.y / 1080.); put(q * e.pic.xy, D, min(I, 1.2) * .30, .55, h11(float(i))); put(q * e.pic.xy, max(1.2, D * .36), min(I, 1.2) * 2.2, 1.2, h11(float(i) + .5)); return; } // a spark close to us: a white heart in a rose glow
+    R = min(R, 2.6); I = I / (1. + I / 1.1); // close by one grain is a fine bright point, never so strong that the haze makes a disc of it
+    // What comes close is out of focus: a soft disc, brightest in its middle. Only the larger sparks are drawn so, the dust between them just thins out.
+    float off = e.more.y * max(0., u.near.y > 0. ? 1. / p.z - 1. / max(u.centre.z > 0. ? u.c.x / u.centre.z : 1., .3) - .35 : 0.) * e.pic.x / u.a.x * u.a.z;
+    if (off > 1.) { if (hot < 2.) { if (r < e.life.z * 1.6) { I *= 1. / (1. + off * off * .25); } else { float D = min(R + off, 15. * e.pic.y / 1080.); I *= 2.4 * R * R / (D * D) + .10; R = D; } } }
+    put(q * e.pic.xy, R, I, hot, fract(float(i) * .618034));
+}

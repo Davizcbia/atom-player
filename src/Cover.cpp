@@ -1,5 +1,6 @@
 #include "Cover.h"
 #include "Depth.h"
+#include <QPainterPath>
 #include <QDir>
 #include <QPainter>
 #include <QRadialGradient>
@@ -463,6 +464,54 @@ Logo buildLogo(const QImage& picture)
     return out;
 }
 
+namespace {
+// The program's own mark: its outline in a picture of 640 x 640, and how far the note has come apart there (0 whole .. 1 gone).
+const QString kMark = QStringLiteral("atom-mark");
+double noteLoose(double x, double y);
+QPainterPath noteForm()
+{
+    static const double note[][2] = {{0.7240, 0.1324}, {0.7135, 0.1298}, {0.6965, 0.1340}, {0.3803, 0.2436}, {0.3702, 0.2479}, {0.3607, 0.2558}, {0.3565, 0.2638}, {0.3538, 0.2754}, {0.3538, 0.6615}, {0.3490, 0.6684}, {0.3427, 0.6711}, {0.2977, 0.6785}, {0.2638, 0.6901}, {0.2357, 0.7060}, {0.2230, 0.7161}, {0.2092, 0.7309}, {0.1976, 0.7495}, {0.1912, 0.7648}, {0.1870, 0.7834}, {0.1870, 0.8040}, {0.1901, 0.8183}, {0.1965, 0.8326}, {0.2029, 0.8416}, {0.2156, 0.8528}, {0.2251, 0.8581}, {0.2368, 0.8623}, {0.2537, 0.8649}, {0.2691, 0.8649}, {0.2807, 0.8633}, {0.2982, 0.8591}, {0.3146, 0.8533}, {0.3422, 0.8385}, {0.3602, 0.8236}, {0.3761, 0.8051}, {0.3888, 0.7834}, {0.3951, 0.7654}, {0.3999, 0.7336}, {0.3999, 0.4375}, {0.4015, 0.4301}, {0.4041, 0.4253}, {0.4094, 0.4206}, {0.4163, 0.4174}, {0.6758, 0.3284}, {0.6817, 0.3300}, {0.6849, 0.3332}, {0.6870, 0.3390}, {0.6864, 0.5466}, {0.6817, 0.5530}, {0.6769, 0.5551}, {0.6298, 0.5630}, {0.5985, 0.5736}, {0.5773, 0.5847}, {0.5583, 0.5985}, {0.5461, 0.6102}, {0.5392, 0.6192}, {0.5265, 0.6425}, {0.5201, 0.6647}, {0.5196, 0.6891}, {0.5222, 0.7013}, {0.5286, 0.7161}, {0.5365, 0.7272}, {0.5466, 0.7362}, {0.5577, 0.7426}, {0.5715, 0.7474}, {0.5853, 0.7495}, {0.6022, 0.7495}, {0.6329, 0.7431}, {0.6499, 0.7368}, {0.6658, 0.7288}, {0.6891, 0.7119}, {0.7097, 0.6886}, {0.7214, 0.6684}, {0.7272, 0.6525}, {0.7309, 0.6340}, {0.7331, 0.6086}, {0.7331, 0.1515}, {0.7309, 0.1414}};
+    QPainterPath form;
+    const auto at = [](double x, double y) { return QPointF(320 + (x - 0.46) * 640 * 0.95, 320 + (y - 0.4975) * 640 * 0.95); };
+    for (size_t k = 0; k < std::size(note); ++k) k ? form.lineTo(at(note[k][0], note[k][1])) : form.moveTo(at(note[k][0], note[k][1]));
+    form.closeSubpath();
+    return form;
+}
+// The note as it stands: its outline chipped a little by the wind, most where it faces it (left) and towards its loose ends. 0 .. 255
+std::vector<uchar> noteSolid(int W, int H)
+{
+    QImage form(W, H, QImage::Format_Grayscale8);
+    form.fill(0);
+    QPainter p(&form);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(W / 640.0, H / 640.0);
+    p.fillPath(noteForm(), Qt::white);
+    p.end();
+    const auto chance = [](int x, int y) { quint32 h = quint32(x) * 374761393u + quint32(y) * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return double((h ^ (h >> 16)) & 0xffffff) / 0xffffff; };
+    const auto noise = [&](double x, double y) {
+        const int i = int(std::floor(x)), j = int(std::floor(y));
+        double u = x - i, v = y - j;
+        u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+        return (chance(i, j) * (1 - u) + chance(i + 1, j) * u) * (1 - v) + (chance(i, j + 1) * (1 - u) + chance(i + 1, j + 1) * u) * v - 0.5;
+    };
+    std::vector<uchar> out(size_t(W) * H);
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        const double X = x * 640.0 / W, Y = y * 640.0 / H, far = 1.0 + 1.9 * std::min(1.0, noteLoose(X, Y) * 2);
+        const double dx = far * (1.5 * noise(X / 19 + 3, Y / 19) + 1.1 * noise(X / 7 + 40, Y / 7) + 0.8 * noise(X / 3 + 90, Y / 3)), dy = far * (1.5 * noise(X / 19, Y / 19 + 60) + 1.1 * noise(X / 7, Y / 7 + 20) + 0.8 * noise(X / 3, Y / 3 + 50));
+        const int sx = std::clamp(int(std::lround(x + dx * W / 640 - std::abs(dx) * 0.35)), 0, W - 1), sy = std::clamp(int(std::lround(y + dy * H / 640)), 0, H - 1); // rather away than on
+        out[size_t(y) * W + x] = form.constScanLine(sy)[sx];
+    }
+    return out;
+}
+double noteLoose(double x, double y)
+{
+    const double u = (x - 320) / 640, v = (y - 320) / 640, along = u * 0.80 - v * 0.60;
+    const double wave = 0.012 * std::sin(x * 0.055 + y * 0.021) + 0.009 * std::sin(y * 0.083 - x * 0.047 + 2);
+    const auto soft = [](double a, double b, double t) { t = std::clamp((t - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); };
+    return std::max(soft(0.22, 0.47, along + wave), soft(0.25, 0.47, -along + wave));
+}
+}
+
 CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed, const QString& dump)
 {
     CoverData out;
@@ -474,9 +523,11 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
     const float aspect = float(W) / H;
 
     gStands.clear();
+    const bool mark = !img.text(kMark).isEmpty(); // our own note: what is solid in it is known, nothing has to be guessed
     std::vector<float> d;
-    out.realDepth = depth && depth->estimate(img, d);
-    if (!out.realDepth) roughDepth(img, d);
+    out.realDepth = !mark && depth && depth->estimate(img, d);
+    if (mark) d.assign(size_t(N), 0.5f);
+    else if (!out.realDepth) roughDepth(img, d);
 
     { // 0 far .. 1 near, leaving out the extremes
         std::vector<float> s(d);
@@ -500,7 +551,11 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
 
     // Is there a subject standing in front? (Otsu's split of the depths.)
     std::vector<uchar> fg(N, 0);
-    {
+    if (mark) {
+        const std::vector<uchar> solid = noteSolid(W, H);
+        for (int i = 0; i < N; ++i) { fg[i] = solid[i] > 127; d[i] = 0.5f; }
+        out.layered = true;
+    } else {
         int hist[64] = {};
         for (float v : d) ++hist[std::min(63, int(v * 64))];
         double sum = 0;
@@ -554,6 +609,7 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
             keep[i] = std::max({keep[i], smooth(0.10f, 0.30f, stands), 0.8f * smooth(0.06f, 0.18f, line)});
         }
     }
+    if (mark) for (int i = 0; i < N; ++i) keep[i] = std::min(1.f, 1.3f * std::max({rgb[size_t(i) * 3], rgb[size_t(i) * 3 + 1], rgb[size_t(i) * 3 + 2]})); // every grain of the wind, however thick it is
     if (!out.layered) { // nobody stands in front: the shapes themselves are the subject
         double sum = 0;
         for (float v : keep) sum += v;
@@ -572,10 +628,11 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         for (int i = 0; i < N; ++i) {
             const float r = std::clamp(deep[i] / body, 0.f, 1.f);
             bulge[i] = fg[i] ? std::sqrt(1 - (1 - r) * (1 - r)) * (out.layered ? 0.30f : 0.10f) : 0.f;
-            z[i] = fg[i] ? (d[i] - mean) / span * 0.75f + bulge[i] : -0.55f + (d[i] - 1) * 0.5f;
+            z[i] = fg[i] ? (d[i] - mean) / span * 0.75f + bulge[i] : mark ? 0.05f : -0.55f + (d[i] - 1) * 0.5f; // the wind blows where the note stands, not behind it
         }
     }
     out.aspect = aspect;
+    out.mark = mark;
     { // the same body as something solid: particles run into it (sim.comp)
         std::vector<uchar> not_(N);
         std::vector<float> have(N), zf(N), zb(N);
@@ -614,9 +671,9 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
     std::vector<float> normal(N);
     {
         std::vector<float> s(z);
-        for (int i = 0; i < N; ++i) if (!fg[i]) s[i] = -0.5f;
+        for (int i = 0; i < N; ++i) if (!fg[i]) s[i] = mark ? 0.f : -0.5f;
         s = blurred(std::move(s), W, H, 2);
-        const float per = H / 2.f;
+        const float per = H / 2.f * (mark ? 0.24f : 1.f); // the note is nearly flat: the light does not draw its edges
         for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
             const float gx = (s[size_t(y) * W + std::min(W - 1, x + 1)] - s[size_t(y) * W + std::max(0, x - 1)]) * per * 0.5f;
             const float gy = (s[size_t(std::max(0, y - 1)) * W + x] - s[size_t(std::min(H - 1, y + 1)) * W + x]) * per * 0.5f;
@@ -635,6 +692,7 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         const float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
         const float mx = std::max({c[0], c[1], c[2]});
         weight[i] = std::clamp(0.3f + 1.6f * std::sqrt(lum) + 0.5f * mx, 0.3f, 2.f) * (fg[i] ? 1.f : keep[i] < 0.08f ? 0.f : keep[i]);
+        if (mark) weight[i] = lum + 1e-4f; // it thins out evenly towards its ends, instead of ending at its outline
         total += weight[i];
         cdf[i] = float(total);
         totalBack += out.layered && fg[i] ? 1 : 0;
@@ -644,7 +702,7 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
     if (total <= 0) return out;
     const float meanW = float(total / N);
     // The subject is always lit about the same, whether the cover is dark or light.
-    const float exposure = std::clamp(0.17f / std::max(float(lumSum / std::max(1.0, lumN)), 1e-4f), 0.35f, 4.5f);
+    const float exposure = (mark ? 1.55f : 1.f) * std::clamp(0.17f / std::max(float(lumSum / std::max(1.0, lumN)), 1e-4f), 0.35f, 4.5f);
 
     count = std::max(256, count / 256 * 256);
     const int nWorld = int(count * 0.36) / 256 * 256, nDust = count / 60, nBack = totalBack > 0 ? count / 14 : 0, nFront = count - nWorld - nDust - nBack;
@@ -708,7 +766,7 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         h[0] = (u - 0.5f) * 2 * aspect * k + (uni(rng) - 0.5f) * 0.4f * loose;
         h[1] = (0.5f - v) * 2 * k + (uni(rng) - 0.5f) * 0.4f * loose;
         h[2] = zAt + (uni(rng) - 0.5f) * 0.6f * loose;
-        h[3] = side < 0.75f || std::min(u, 1 - u) * 2 * aspect < slope(1 - v) ? 0.5f : in < 0.75f ? 0.25f : 0.f; // frayed: hides nothing (mask.vert); at the foot only in front of the background
+        h[3] = (mark && noteLoose(x * 640.0 / W, y * 640.0 / H) > 0.25) || side < 0.75f || std::min(u, 1 - u) * 2 * aspect < slope(1 - v) ? 0.5f : in < 0.75f ? 0.25f : 0.f; // frayed: hides nothing (mask.vert); at the foot only in front of the background
         h[4] = c[0] * gain; h[5] = c[1] * gain; h[6] = c[2] * gain;
         h[7] = float(code * 1024) + way;
     };
@@ -718,8 +776,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         const int pixel = int(std::min<size_t>(N - 1, std::lower_bound(cdf.begin(), cdf.end(), r) - cdf.begin()));
         const float* c = &rgb[size_t(pixel) * 3];
         const float gain = meanW / weight[pixel] * exposure;
-        if (fg[pixel]) place(order[n], pixel, z[pixel] + (out.layered ? 0.f : uni(rng) * -0.12f), c, gain, deep[pixel] < 4 ? 4 : 2, normal[pixel]);
-        else place(order[n], pixel, z[pixel] - 0.14f * uni(rng), c, meanW / weight[pixel] * std::min(exposure, 1.f) * keep[pixel] * 0.55f, 1, 16 * 32 + 16); // with a thickness
+        if (fg[pixel]) place(order[n], pixel, z[pixel] + (out.layered ? 0.f : uni(rng) * -0.12f), c, gain, deep[pixel] < 4 && !mark ? 4 : 2, normal[pixel]);
+        else place(order[n], pixel, z[pixel] - 0.14f * uni(rng), c, mark ? gain : meanW / weight[pixel] * std::min(exposure, 1.f) * keep[pixel] * 0.55f, 1, 16 * 32 + 16); // with a thickness
     }
     for (int i = 0; i < nBack; ++i, ++n) {
         const float r = (i + uni(rng)) / nBack * float(totalBack);
@@ -750,31 +808,60 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
     return out;
 }
 
+// What is shown before any song: the program's own mark (icon/), a solid note made of grains that comes apart at two ends.
 QImage placeholderCover()
 {
-    QImage img(640, 640, QImage::Format_RGB888);
+    const int N = 640;
+    QImage img(N, N, QImage::Format_RGB888);
     img.fill(Qt::black);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing);
-    QRadialGradient sky(320, 250, 520);
-    sky.setColorAt(0, QColor(40, 20, 90));
-    sky.setColorAt(1, QColor(2, 2, 10));
-    p.fillRect(img.rect(), sky);
-    QRadialGradient orb(290, 270, 190);
-    orb.setColorAt(0, QColor(255, 240, 210));
-    orb.setColorAt(0.35, QColor(255, 120, 60));
-    orb.setColorAt(1, QColor(120, 10, 60));
-    p.setBrush(orb);
     p.setPen(Qt::NoPen);
-    p.drawEllipse(QPointF(320, 300), 170, 170);
-    p.setBrush(Qt::NoBrush);
-    for (int i = 0; i < 3; ++i) {
-        p.setPen(QPen(QColor(120 + i * 40, 200, 255, 220), 5));
-        p.save();
-        p.translate(320, 300);
-        p.rotate(-30 + i * 60);
-        p.drawEllipse(QPointF(0, 0), 290, 90);
-        p.restore();
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<double> uni(0, 1);
+    std::normal_distribution<double> bell(0, 1);
+    const auto grain = [&](double x, double y, double r, int v) { p.setBrush(QColor(v, v, std::min(255, v + 5))); p.drawEllipse(QPointF(x, y), r, r); };
+    // The solid part: even, with grains on it. all: its pixels; ends: those where it comes apart, upTo: how much of that so far.
+    std::vector<int> all, ends;
+    std::vector<double> upTo;
+    double sum = 0;
+    QImage whole(N, N, QImage::Format_ARGB32_Premultiplied);
+    whole.fill(Qt::transparent);
+    const std::vector<uchar> solid = noteSolid(N, N);
+    for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) { const int v = solid[size_t(y) * N + x]; reinterpret_cast<QRgb*>(whole.scanLine(y))[x] = qRgba(214 * v / 255, 214 * v / 255, 220 * v / 255, v); }
+    for (int y = 0; y < N; ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(whole.scanLine(y));
+        for (int x = 0; x < N; ++x) if (qAlpha(row[x])) {
+            const double loose = noteLoose(x, y), k = 1 - loose;
+            if (qAlpha(row[x]) > 127) { all.push_back(y * N + x); if (loose > 0) { ends.push_back(y * N + x); upTo.push_back(sum += loose); } }
+            row[x] = qRgba(int(qRed(row[x]) * k), int(qGreen(row[x]) * k), int(qBlue(row[x]) * k), int(qAlpha(row[x]) * k));
+        }
     }
+    p.drawImage(0, 0, whole);
+    for (int k = 0; k < 16000; ++k) { const int i = all[size_t(uni(rng) * (all.size() - 1))]; const double x = i % N + uni(rng), y = i / N + uni(rng); if (uni(rng) > noteLoose(x, y)) grain(x, y, 0.6 + 1.1 * uni(rng) * uni(rng), int(165 + 90 * uni(rng))); }
+    // The wind: grains leave the two ends, thick at first, along the same bending streams; far out they are single ones.
+    for (int k = 0; k < 42000; ++k) {
+        const int i = ends[std::min<size_t>(ends.size() - 1, std::lower_bound(upTo.begin(), upTo.end(), uni(rng) * sum) - upTo.begin())];
+        double x = i % N + uni(rng), y = i / N + uni(rng);
+        const double loose = noteLoose(x, y);
+        // Upper right: the wind takes them along, they whirl, sink and thin out. Lower left, where the wind presses on: they only come loose
+        // and drop, the more slowly blown aside the lighter they are.
+        const bool blown = (x - 320) * 0.80 - (y - 320) * 0.60 > 0;
+        const double far = blown ? std::pow(uni(rng), 2.0) * (40 + 330 * loose) : std::pow(uni(rng), 1.7) * (24 + 150 * loose), own = bell(rng) * (blown ? 0.30 : 0.42);
+        for (int step = 0; step < 24; ++step) {
+            const double way = far * step / 24, bend = 0.42 * std::sin(x * 0.021 + y * 0.013 + 1.3) + 0.34 * std::sin(y * 0.047 - x * 0.031) + own;
+            const double at = blown ? -0.66 + way * 0.0062 + bend : 2.62 - way * 0.0052 + bend; // 0: to the right, pi / 2: down
+            x += far / 24 * std::cos(at);
+            y += far / 24 * std::sin(at);
+        }
+        x += bell(rng) * (0.6 + far * 0.05);
+        y += bell(rng) * (0.6 + far * 0.05);
+        const double room = std::min({x, y, N - x, N - y}) - 8; // it must not show where the picture ends
+        if (room < 0 || uni(rng) * 85 > room) continue;
+        const double thin = std::min(1.0, far / 260);
+        grain(x, y, (0.42 + 1.0 * std::pow(uni(rng), 5)) * (1 - 0.25 * thin), int((120 + 135 * uni(rng)) * (1 - 0.35 * thin)));
+    }
+    p.end();
+    img.setText(kMark, QStringLiteral("1"));
     return img;
 }

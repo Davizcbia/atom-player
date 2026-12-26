@@ -80,7 +80,7 @@ vec4 bank(float a, float r, float lz, float T, vec4 b, vec4 head, vec4 rest)
     float tail = smoothstep(-.24,.44,q)*smoothstep(1.25,.34,q);
     // Silk, not hair: a few soft folds, and running through them some thin bright lines, white in the middle, blue on one side and warm on the other.
     float silk = .74*wave + .20*hair + .06*fringe;
-    float evening = smoothstep(144.,146.,T)*smoothstep(152.9,151.5,T), plume = exp(-x*x*mix(1.18,.62,evening))*tail*(.10+1.18*pow(smoothstep(.22,.84,silk),1.4))*mix(1.,.30+1.15*hair,.75*evening)*(.62+.55*smoothstep(.2,.8,fringe));
+    float evening = smoothstep(144.,146.,T)*smoothstep(152.9,151.5,T), plume = exp(-x*x*mix(1.18,.62,evening))*tail*(.10+1.18*pow(smoothstep(.22,.84,silk),1.4))*mix(1.,.22+1.30*smoothstep(.12,.88,.72*hair+.28*fringe),max(.75*evening,.68))*(.58+.60*smoothstep(.2,.8,fringe)); // combed into strands, never one flat patch with a hard edge
     float xs = (angle-b.x)/b.y, at_ = xs*2.9 + id*3.1 + .10*(vn1(l*1.7+id)-.5) + .018*(vn1(l*6.+id*2.)-.5);
     float px = 2.9/(b.y*u.view.x*max(r,.02)), wide_ = max(mix(.075,.24,vn1(at_*.41+id*2.+l*1.7)), 1.6*px);
     float n0 = thin(at_,wide_), n1 = thin(at_+.09,wide_*1.7), n2 = thin(at_-.09,wide_*1.7);
@@ -98,7 +98,7 @@ vec4 bank(float a, float r, float lz, float T, vec4 b, vec4 head, vec4 rest)
     col += sunset*vec3(.25,.065,.08);
     vec3 pale = mix(vec3(1.05,1.25,1.60),vec3(1.75,1.10,.95),smoothstep(141.5,145.,T));
     vec3 blue_ = mix(vec3(.05,.45,1.45),vec3(.55,.40,1.0),sunset), rose_ = mix(vec3(1.25,.42,.55),vec3(1.8,.30,.16),sunset);
-    return vec4((col*plume*(.80+.42*smoothstep(128.,125.4,T)-.26*sunset) + core*tip*1.25 + head.rgb*vec3(.62,.50,1.)*glow_*.75 + (mix(col,pale,.30)*line_*.34 + blue_*cool_*.26 + rose_*warm_*.24)*mix(1.,.42,sunset))*energy, sat((.6*tip+plume+.4*line_)*energy));
+    return vec4((col*plume*(.86+.06*smoothstep(128.,125.4,T)-.26*sunset) + core*tip*1.25 + head.rgb*vec3(.62,.50,1.)*glow_*.75 + (mix(col,pale,.30)*line_*.34 + blue_*cool_*.26 + rose_*warm_*.24)*mix(1.,.42,sunset))*energy, sat((.6*tip+plume+.4*line_)*energy));
 }
 // One accent of the build-up, as it goes in a third of a second: thin pale blue threads first; then a soft bright puff of light swells round them, rose,
 // white hot inside at its height; it drifts off outwards, turns orange and is torn up. b: head x, y, which way it lies, half its width; q: strength of the
@@ -179,6 +179,7 @@ vec4 rush(float a, float r, float j, float T, float mid_, float low_, float full
     vec3 pale = mix(A, g_ * mix(mix(vec3(.72, 1.05, 1.55), vec3(1.15, 1., 1.20), mid_), vec3(1.62, .84, .74), low_), .64 - .40 * smoothstep(152.4, 153.6, T)); // the tail is paler, the head burns
     float hot = smoothstep(.62, .86, vn1(ang * 2.6 + sd.y * 1.7)), end8 = smoothstep(152.4, 153.6, T); A = mix(A, mix(vec3(1., .10, .10), vec3(1., .20, .42), h11(gen * 5.1 + j)), .75 * end8); vec3 fire = mix(A * 1.5, mix(vec3(2.2, .72, .34), mix(vec3(2.6, .62, .22), vec3(2.9, .26, .10), end8), low_), max(hot * .8, .6 * end8));
     float strong = .22 + 2.5 * smoothstep(.25, .95, h11(gen * 3.7 + j)) * smoothstep(.15, .80, vn1(a * 2.3 + sd.y));
+    { float day = entry * (1. - low_); strong = mix(strong, .22 + .62 * smoothstep(0., 2.5, strong - .22), .85 * day); head *= mix(1., smoothstep(-.02, .55, q + .30 * (fibre - .5) + .22 * (tuft - .5)), .8 * day); } // by day no front burns so bright that its soft edge is lost
     float d_ = body * fold * tail; vec3 c = pale * d_ * strong * 1.25 + fire * body * head * (.10 + 1.25 * fold) * (.40 + 1.2 * hot) * strong * .72;
     if (entry > 0.) {
         float flame = smoothstep(.45, .86, hot + .24 * shreds);
@@ -195,6 +196,8 @@ vec4 rush(float a, float r, float j, float T, float mid_, float low_, float full
         vec3 front = silk * d_ + tip * body * crest * (.14 + 1.10 * fold) * (.36 + 1.3 * hot) * .69;
         c = mix(c, front * heat, entry);
     }
+    { // Where it burns brightest it must not run together into one flat patch with a hard edge: it is pressed together softly and stays combed into strands.
+        float x = max(c.r, max(c.g, c.b)); c *= mix(1., .40 + 1.15 * smoothstep(.22, .80, .60 * comb + .40 * fibre), entry * (1. - low_) * smoothstep(.45, 1.3, x)) * (1. - .28 * smoothstep(124.7, 125.3, T) * smoothstep(128.2, 126.8, T)); }
     float near_ = smoothstep(.13, .27, r);
     c += mix(mix(vec3(.010, .034, .085), vec3(.060, .035, .080), mid_), vec3(.135, .034, .046), low_) * 1.1 * m * m * t1 * f * (1. - f) * (1. - .9 * end8); // thin smoke between them, carried along too
     return vec4(c * near_, sat(.85 * d_ * min(strong, 1.2)) * near_);

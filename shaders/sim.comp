@@ -22,13 +22,15 @@ layout(std140, binding = 3) uniform U {
     vec4 l; // the mark's height against its width, how far the music has carried us, how far things have melted into threads, how many beats have gone by (it glides from one to the next)
     vec4 m; // the last two beats: how long ago, how strong
     vec4 n; // the two galaxies: open, rolled over, lit, white (Look::twins); the feathers: Look::ring
-    vec4 o; // the ring of feathers: how far it leans, how long it is drawn; how many times there was surf; -
+    vec4 o; // the ring of feathers: how far it leans, how long it is drawn; how many times there was surf (while there is sand: half the width of the view); the sand: 10 and its time st (0: there is none; below 0: how much of sandTrickle there is), see sand.glsl
     vec4 node[40], lamp[40]; // the balls of light joined by rods (Look::node, Look::lamp)
 } u;
 
 layout(binding = 4) uniform sampler2D body; // see CoverData::body
 layout(binding = 5) uniform sampler2D logo; // see Logo::points
 
+#extension GL_GOOGLE_include_directive : enable
+#include "sand.glsl"
 float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 vec3 hash3(float n) { return vec3(hash(n), hash(n + 17.3), hash(n + 59.1)); }
 
@@ -91,7 +93,7 @@ vec3 withUs(vec3 p)
 float holeSize(float age) { return mix(0.16, 1.0, 1.0 - pow(1.0 - clamp((age - 0.7) / 2.8, 0.0, 1.0), 2.6)); }
 float holeBorn(float age) { return 1.0 - smoothstep(0.35, 1.15, age); } // 1: all of it is still flying about
 
-// The white ring of ILLENIUM's show (24:30 to 25:46 of the recording), there of feathers, here of grains: the user wants them simple.
+// The white ring of ILLENIUM's show (24:30 to 25:46 of the recording), there of feathers, here of grains, kept simple.
 // light.frag and sim.comp know the same numbers. Measured: it goes off around everything, draws away above us ever more
 // slowly, and is still there when the next one comes.
 const float RINGY = 1.30;
@@ -972,15 +974,20 @@ vec3 worldAt(float seed, float shape, float strands, float time, float bass)
             vec3 n = normalize(second ? vec3(-0.86, 0.10, 0.60) : vec3(0.78, 0.30, 0.64));
             vec3 ex = normalize(cross(vec3(0.0, 1.0, 0.0), n)), ey = cross(n, ex);
             float size = mix(second ? 1.68 : 1.76, second ? 2.2 : 2.1, u.n.y);
-            vec3 p = (ex * cos(th) + ey * sin(th)) * rad + n * (up * open + 0.26 * rad * rad * open);
+            vec3 p = (ex * cos(th) + ey * sin(th)) * rad + n * (up * open + 0.26 * (1.0 - 0.6 * u.n.y) * rad * rad * open); // one above the other they are shallower, so that one sees they are parallel
             p += flow(p * 3.1 + side * 4.0, time * 0.07) * 0.030 * smoothstep(0.3, 1.0, rad) + flow(p * 9.0, time * 0.1) * 0.008 * smoothstep(0.4, 1.0, rad);
             p *= size;
             // The pair rolls over as one; what hangs above shows us its under side, what lies below its upper side.
             float a = u.n.y * 1.50, t = u.n.y * (second ? 0.10 : 0.60) * side;
             p.xy = vec2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a));
             p.yz = vec2(p.y * cos(t) - p.z * sin(t), p.y * sin(t) + p.z * cos(t));
+            { // and once it has, the two are parallel: one straight over the other, both level (the same in Stage::lightData)
+                vec3 m = n; m.xy = vec2(m.x * cos(a) - m.y * sin(a), m.x * sin(a) + m.y * cos(a)); m.yz = vec2(m.y * cos(t) - m.z * sin(t), m.y * sin(t) + m.z * cos(t));
+                vec3 to = normalize(mix(m, vec3(0.0, second ? -1.0 : 1.0, 0.0), u.n.y)), k = cross(m, to); float co = dot(m, to);
+                p = p * co + cross(k, p) + k * (dot(k, p) / (1.0 + co));
+            }
             float ca = cos(a), sa = sin(a);
-            vec3 C = second ? vec3(1.62 * (1.0 - u.n.y) + 0.02, 0.48 + 0.36 * sa, -1.6) : vec3(-1.66 * sqrt(max(ca, 0.0)) + 0.35 * u.n.y, 0.45 - 1.92 * sa * sa, -1.4);
+            vec3 C = second ? vec3(1.62 * (1.0 - u.n.y) + 0.02, 0.48 + 0.74 * sa, -1.6 + 0.2 * u.n.y) : vec3(-1.66 * sqrt(max(ca, 0.0)) + 0.46 * u.n.y, 0.45 - 1.78 * sa * sa, -1.4);
             C.xy = mix(vec2(side * 1.25, 0.30), C.xy, open);
             return withUs(C + p);
         }
@@ -1258,7 +1265,8 @@ void main()
 {
     uint i = gl_GlobalInvocationID.x;
     if (float(i) >= u.e.w) return;
-    if (u.j.w < 1.0 && fract(float(gl_WorkGroupID.x) * 0.61803399) >= u.j.w) return; // only some of them: whole groups, each of which is spread over everything
+    // Only some of them: whole groups, each of which is spread over everything. A few more than are drawn: those that come next are in their places before anyone sees them.
+    if (u.j.w < 1.0 && fract(float(gl_WorkGroupID.x) * 0.61803399) >= u.j.w * 1.15 + 0.01) return;
     Particle p = P.p[i];
     float seed = p.vel.w;
     float time = u.a.x, dt = u.a.y;
@@ -1277,6 +1285,70 @@ void main()
     vec3 pos = p.pos.xyz, vel = p.vel.xyz;
     float dust = step(1.5, kind);
 
+    float back = 1.0; // the picture behind comes back once the sand is gone
+    if (u.o.w > 0.5) { // the start: sand lies before everything
+        float st = u.o.w - 10.0;
+        if (code < 4.5) { // what lies under it waits in its place, and is touched by the wind as it comes out
+            float t = st - sandFront(home.xy, u.o.z);
+            if (t < 0.36) {
+                vec3 r = rand3(seed, 91u);
+                bool mine = code < 0.5 || code == 1.0;
+                P.p[i].pos = vec4(home - vec3(WIND * (mine ? 0.10 + 0.30 * r.x : 0.03 * r.x * r.x), 0.0), 0.0);
+                P.p[i].vel = vec4(vec3(WIND * (mine ? 0.3 : 0.25 * r.y * r.y), 0.3 * r.z * r.z), seed);
+                return;
+            }
+        } else if (st < 1.45) { // these are the grains that fly: torn off where the layer wears through, pushed by the wind, pulled down by their weight
+            vec3 r = rand3(seed, 71u);
+            bool clod = hash(seed * 47.0) < 0.22; // these leave as lumps of some grains and come apart on the way
+            float own = float(i / 256u) + 0.13 * float(uint(seed * 5113.0) & 7u); // which lump
+            float life = p.pos.w, fine = clod ? 0.12 : r.x; // fine: 1 dust, that goes with the wind at once; 0 coarse, slow to start and quick to fall
+            if (st < 0.0) { // each waits somewhere in the sand
+                pos = vec3((rand3(seed, 101u).xy * 2.0 - 1.0) * vec2(u.o.z, SANDH) * 1.06, 0.0);
+                P.p[i].pos = vec4(pos, 0.0);
+                P.p[i].vel = vec4(0.0, 0.0, 0.0, seed);
+                return;
+            }
+            if (life <= 0.0) {
+                float at = 9.0;
+                for (int k = 0; k < 3; ++k) { // has its place gone already, it takes another
+                    float d = max(abs(pos.x), abs(pos.y)) < 0.985 ? -textureLod(body, vec2(0.5 + pos.x * 0.5, 0.5 - pos.y * 0.5), 0.0).x : -1.0;
+                    at = sandFront(pos.xy, u.o.z) + sandThick(pos.xy, d) * (fine > 0.75 ? 0.35 + 0.65 * rand3(seed, 77u).x : 0.90 + 0.10 * rand3(seed, 77u).x); // the edge gives most of them, the worn surface some
+                    if (d > 0.0 && sandLoose(pos.xy) < 0.35) at = 9.0; // the note is firm
+                    if (at >= st - dt * 1.5 && at < 8.0) break;
+                    if (clod) pos = vec3((rand3(own, 211u + 7u * uint(st * 14.0) + uint(k)).xy * 2.0 - 1.0) * vec2(u.o.z, SANDH) * 1.06 + (r.yz - 0.5) * (0.010 + 0.030 * hash(own * 3.7)), 0.0);
+                    else pos = vec3((rand3(seed, 211u + 7u * uint(u.a.w) + uint(k)).xy * 2.0 - 1.0) * vec2(u.o.z, SANDH) * 1.06, 0.0);
+                    at = 9.0;
+                }
+                if (at > st) {
+                    P.p[i].pos = vec4(pos, 0.0);
+                    P.p[i].vel = vec4(0.0, 0.0, 0.0, seed);
+                    return;
+                }
+                vec3 k = clod ? rand3(own, 307u) * vec3(0.5, 0.7, 0.3) + 0.06 * r : rand3(seed, 307u + uint(u.a.w));
+                vel = vec3(WIND * (0.3 + 0.7 * k.x), 0.15 + 1.5 * k.y * k.y) + vec3(0.0, 0.10 + 1.0 * k.z * k.z, 0.0); // knocked out of the wall by those that hit it
+                life = 1.0;
+            }
+            // The gust grows, and is full of eddies that travel with it. What a grain feels is the difference to its own speed.
+            float gust = 1.4 + 4.6 * smoothstep(0.0, 0.55, st) - 1.6 * smoothstep(0.95, 1.45, st), hold = mix(0.50, 0.05, fine);
+            vec3 along = pos - vec3(WIND * st * 2.6, 0.0);
+            vec3 wind = vec3(WIND * gust * (0.65 + 0.6 * smoothstep(0.0, 0.35, pos.z)), 0.0) // slower close to the wall
+                      + flow(along * 1.5 + 5.0, st * 1.2) * vec3(1.00, 0.80, 0.55) + flow(along * 4.6 + 1.0, st * 2.5) * vec3(0.60, 0.60, 0.35);
+            vel += (wind - vel) * (1.0 - exp(-dt / hold));
+            vel.y -= mix(7.0, 0.5, fine) * dt;
+            pos += vel * dt;
+            if (pos.z < 0.0) { pos.z = 0.0; vel.z = abs(vel.z) * 0.45; vel.xy *= 0.8; } // back on the wall: it bounces on
+            life -= dt / (0.30 + 0.70 * r.y * r.y);
+            if (abs(pos.x) > u.o.z * 1.25) life = 0.0;
+            P.p[i].pos = vec4(pos, max(life, 0.0));
+            P.p[i].vel = vec4(vel, seed);
+            return;
+        } else back = -1.0;
+    }
+    if (u.o.w < -0.01 && code == 1.0 && dust < 0.5 && u.i.x <= 0.25) {
+        vec3 t = sandTrickle(home.xy, seed, time);
+        home.xy += t.xy * -u.o.w;
+        if (t.z < 0.02) { pos = home; vel = vec3(0.0); } // the next one, from the start
+    }
     if (dust < 0.5 && code < 4.5 && u.i.x > 0.25 + 0.5 * hash(seed * 43.0) && (code == 1.0 || hash(seed * 61.0) < 0.8 || u.k.w > 0.5)) { // also in atom.vert
         if (u.k.w > 0.5) { // the artist's mark stands in dust: what is blown past it leaves its shadow in the dust behind it
             vec3 at = dustAt(seed, u.l.y);
@@ -1319,11 +1391,12 @@ void main()
         to.xz = vec2(to.x * cos(a) + to.z * sin(a), to.z * cos(a) - to.x * sin(a));
         if (u.d.x > 0.0) vel += normalize(vec3(pos.xy, 0.4)) * u.d.x * 0.8 * r.x;
         vec3 gap = to - pos;
-        if (dot(gap, gap) > 0.5 && life < 0.04) { pos = to; vel = vec3(0.0); }
+        if ((back < 0.0 && u.o.w < 11.50) || (dot(gap, gap) > 0.5 && life < 0.04)) { pos = to; vel = vec3(0.0); }
         vel += gap * 70.0 * dt;
         vel *= exp(-13.0 * dt);
         pos += vel * dt;
         float up = smoothstep(0.0, 0.22, life) * (1.0 - smoothstep(0.72, 1.0, life));
+        if (back < 0.0) up *= clamp((u.o.w - 11.45) / 0.9, 0.0, 1.0);
         P.p[i].pos = vec4(pos, up * (0.16 + 1.5 * vein * (1.0 + 0.5 * u.h.x) + (0.5 + 2.6 * vein) * glow));
         P.p[i].vel = vec4(vel, seed);
         return;
@@ -1450,7 +1523,7 @@ void main()
     }
 
     vel += acc * dt;
-    vel *= exp(-u.b.y * dt);
+    vel *= exp(-(u.o.w > 0.5 ? max(u.b.y, 11.0) : u.b.y) * dt); // out of the sand they come to rest without swinging
     float sp = length(vel);
     if (sp > 14.0) vel *= 14.0 / sp;
     pos += vel * dt;

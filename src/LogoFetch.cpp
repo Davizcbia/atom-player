@@ -566,7 +566,7 @@ int fetchLogos(const QString& who, QString* note, bool quick)
     return int(from.size());
 }
 
-// ---- Covers, for songs whose program shows none (the user agreed on 2026-12-20) ----
+// ---- Covers, for songs whose program shows none ----
 namespace {
 // "Song (feat. X) [Remix]" -> "song"; only what both sides surely share is compared.
 QString bareTitle(QString t)

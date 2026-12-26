@@ -33,12 +33,16 @@ layout(std140, binding = 3) uniform U {
     vec4 ball[6];  // balls of light in the dust: where, how large
     vec4 ballC[6]; // their colours
     vec4 twins;    // the two galaxies: open, rolled over, lit, white
-    vec4 few;      // how many of all particles there are; y: the easter egg, where nothing of the cover is seen
+    vec4 few;      // how many of all particles there are; y: the easter egg, where nothing of the cover is seen; z, w: the sand, as sim.comp's o.w and o.z
+    vec4 dense;    // how many there are against the 600,000 the looks were made with (1 at most)
 } u;
 
 const float FAINT = 0.04; // 0.025 until round 27: nobody sees the difference, a twentieth less to do
 const float BODY = 1.5;
 
+#extension GL_GOOGLE_include_directive : enable
+#include "sand.glsl"
+float comes = 1.0;
 float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 
 // 33:23 of the show: white filaments burst out of one point, and what is left of them closes to a small ring, which then grows.
@@ -473,12 +477,29 @@ void paint(vec4 ipos, vec4 ivel, vec4 col0, vec4 col1, vec3 home)
         }
     }
 
+    if (u.few.z < -0.01 && code == 1.0 && u.own.x <= 0.25) col *= mix(1.0, sandTrickle(home.xy * u.sun.w, seed, u.misc.y).z, -u.few.z);
+    if (u.few.z > 0.5) { // sand lies over it, or it is a grain of it in the wind
+        float st = u.few.z - 10.0;
+        if (code < 4.5) {
+            float out_ = smoothstep(0.40, 0.75, st - sandFront(home.xy * u.sun.w, u.few.w));
+            if (out_ <= 0.0) return;
+            col *= out_ * sandLight(home.xy * u.sun.w, st);
+        } else if (st < 1.45) {
+            if (ipos.w <= 0.0) return;
+            float lot4 = fract(sin(seed * 7919.3) * 3571.9), fine = rand3(seed, 71u).x; // as in sim.comp
+            bool clod = hash(seed * 47.0) < 0.22;
+            if (clod) fine = 0.12;
+            col = behind = vec3(0.973, 0.976, 1.0) * (fine > 0.45 ? 0.13 : 0.45 + 1.9 * lot4 * lot4 * lot4) * min(ipos.w * 4.0, 1.0) * (1.0 - smoothstep(1.15, 1.44, st)) * 0.40 * sandLight(ipos.xy, st);
+            ivel.xyz *= 0.04 + 0.14 * fract(lot4 * 37.0);
+            big = fine > 0.45 ? 1.5 : 0.75 + 0.9 * lot4 * lot4;
+        }
+    }
     vec4 vp = u.view * vec4(ipos.xyz, 1.0);
     vec3 vv = mat3(u.view) * ivel.xyz;
     float dist = max(-vp.z, 0.05);
     float pxPerUnit = u.screen.y * u.proj[1][1] * 0.5 / dist;
 
-    float s0 = u.screen.z * u.look.z / dist;
+    float s0 = u.screen.z * u.look.z / dist * (u.few.z > 0.5 && u.few.z < 11.45 && code > 4.5 ? big : 1.0);
     if (code > 4.5) s0 *= 1.0 + (0.15 + 1.1 * fract(seed * 517.3)) * plain;
     s0 *= mix(1.0, big, smoothstep(0.3, 0.7, u.own.x)); // the background: soft, no grain
     s0 *= 1.0 + 1.1 * star;
@@ -549,6 +570,7 @@ void paint(vec4 ipos, vec4 ivel, vec4 col0, vec4 col1, vec3 home)
     vec3 color = leafy ? col * u.look.x : col * u.look.x * u.screen.w / (s * mix(s, along, 1.0 - 0.75 * away)); // sparks keep their light when stretched
     // Most of the dots are too faint to be seen by themselves. Of these only some are drawn, as much brighter as they are
     // fewer: the light stays the same, the graphics card has far less to add up.
+    color *= comes;
     float peak = max(color.r, max(color.g, color.b)), share = clamp(peak / (FAINT * max(u.look.x, 0.002) * u.few.x), 0.0, 1.0);
     if (share < 1.0) {
         if (fract(seed * 7151.37) >= share || share < 0.004) return;
@@ -581,7 +603,7 @@ void hide(uint i, vec4 ipos, vec4 col0, vec4 col1)
     // or they would hide one another and leave a black shape.
     vp.z -= u.own.x > 0.5 ? 0.03 : 0.04 + 0.7 * clamp(ipos.w * 4.0, 0.0, 1.0);
     vec4 deeper = u.proj * vp;
-    float s = max(3.0 * u.screen.y / 1080.0 * u.look.z / max(-vp.z, 0.05), 1.2) / sqrt(u.few.x); // fewer, so larger: no holes
+    float s = max(3.0 * u.screen.y / 1080.0 * u.look.z / max(-vp.z, 0.05), 1.2) / sqrt(u.dense.x); // fewer, so larger: no holes
     uint n = atomicAdd(N.n[5], 1u);
     M.d[n] = vec4(clip.xy / clip.w, deeper.z / deeper.w, s);
 }
@@ -590,7 +612,9 @@ void main()
 {
     uint i = gl_GlobalInvocationID.x;
     if (float(i) >= u.own2.x) return;
-    if (u.few.x < 1.0 && fract(float(gl_WorkGroupID.x) * 0.61803399) >= u.few.x) return; // only some of them: whole groups, each of which is spread over everything
+    float rank = fract(float(gl_WorkGroupID.x) * 0.61803399);
+    if (u.few.x < 1.0 && rank >= u.few.x) return; // only some of them: whole groups, each of which is spread over everything
+    comes = u.few.x < 1.0 ? clamp((u.few.x - rank) / (0.1 * u.few.x), 0.0, 1.0) : 1.0; // their number changes while one looks: the last ones come and go softly
     vec4 ipos = P.p[i].pos, ivel = P.p[i].vel, col0, col1;
     if (u.misc.x <= 0.0) col0 = col1 = H0.h[i].col; // only between two covers both are looked at
     else if (u.misc.x >= 1.0) col0 = col1 = H1.h[i].col;

@@ -13,10 +13,14 @@
 #include <winrt/Windows.Media.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <algorithm>
+#include <vector>
 #include <chrono>
 #include <cstdio>
 namespace M = winrt::Windows::Media;
 using namespace winrt::Windows::Storage;
+
+using namespace std::chrono;
 
 int main(int n, char** v)
 {
@@ -80,6 +84,43 @@ int main(int n, char** v)
         every.start(2000); // players tell it only now and then
         at(length * 1000, [&] { PlaySoundW(nullptr, nullptr, 0); app.quit(); });
         return app.exec();
+    }
+    // AMPlayerFake.exe <folder> skip <song as 48 kHz mono float32> <told|untold|wrong> <volume> <title> <artist> <length s> <from:seconds,from:seconds...>:
+    // plays those pieces one after another, as somebody who skips about; told: says where it is, wrong: 5 s off, untold: nothing. Writes when it skipped.
+    if (app.arguments().value(2) == QLatin1String("skip")) {
+        const QStringList a = app.arguments();
+        static QByteArray song;
+        QFile f(a.value(3)); f.open(QIODevice::ReadOnly); song = f.readAll();
+        const QString how = a.value(4);
+        const float loud = a.value(5).toFloat();
+        const int whole = a.value(8).toInt();
+        static std::wstring title, artist; title = a.value(6).toStdWString(); artist = a.value(7).toStdWString();
+        tell(title.c_str(), artist.c_str(), "a.png", true);
+        HWAVEOUT out; WAVEFORMATEX w{3 /* float: may be all but silent */, 1, 48000, 192000, 4, 32, 0};
+        waveOutOpen(&out, WAVE_MAPPER, &w, 0, 0, CALLBACK_NULL);
+        const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        for (const QString& piece : a.value(9).split(',')) {
+            const double from = piece.section(':', 0, 0).toDouble(), lasts = piece.section(':', 1).toDouble();
+            waveOutReset(out);
+            std::vector<float> pcm(size_t(lasts * 48000));
+            const float* x = reinterpret_cast<const float*>(song.constData()) + qint64(from * 48000);
+            for (size_t k = 0; k < pcm.size(); ++k) pcm[k] = x[k] * loud;
+            WAVEHDR h{}; h.lpData = LPSTR(pcm.data()); h.dwBufferLength = DWORD(pcm.size() * 4);
+            waveOutPrepareHeader(out, &h, sizeof h); waveOutWrite(out, &h, sizeof h);
+            const double start = now();
+            std::printf("skip %.4f %.3f\n", start, from); std::fflush(stdout);
+            while (now() - start < lasts) {
+                if (how != QLatin1String("untold")) {
+                    M::SystemMediaTransportControlsTimelineProperties t;
+                    t.StartTime(seconds(0)); t.EndTime(seconds(whole)); t.MinSeekTime(seconds(0)); t.MaxSeekTime(seconds(whole));
+                    t.Position(duration_cast<winrt::Windows::Foundation::TimeSpan>(duration<double>(from + now() - start + (how == QLatin1String("wrong") ? 5 : 0))));
+                    c.UpdateTimelineProperties(t);
+                }
+                for (int k = 0; k < 20 && now() - start < lasts; ++k) { app.processEvents(); Sleep(50); }
+            }
+            waveOutReset(out); waveOutUnprepareHeader(out, &h, sizeof h);
+        }
+        return 0;
     }
     if (app.arguments().value(2) == QLatin1String("egg")) { // the easter egg's song, 30 s into it, with where it is; then another
         using namespace std::chrono;

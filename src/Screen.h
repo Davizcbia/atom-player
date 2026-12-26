@@ -14,6 +14,7 @@ struct Display {
     float peak = 80;      // a small light, at most
     float full = 80;      // the whole screen, at most
     float p3 = 0;         // how much of Display P3 it can show; 0: it does not say
+    double hz = 60;       // pictures a second
     bool canHdr = false;  // it could, whether it is on or not
     QString name;
     void* monitor = nullptr;
@@ -46,7 +47,7 @@ public:
     QSize size() const { return size_; }
     Output::Format format() const { return format_; }
     void wait();    // until there is room for another picture
-    void present();
+    void present(int every = 1); // 2: every second picture of the screen, and so on up to 4
     QString error;
 
 private:
@@ -56,6 +57,7 @@ private:
     void* window_;
     IDXGISwapChain3* chain_ = nullptr;
     HANDLE room_ = nullptr;
+    int every_ = 1;
     std::unique_ptr<QRhiTexture> tex_;
     std::unique_ptr<QRhiTextureRenderTarget> rt_;
     std::unique_ptr<QRhiRenderPassDescriptor> pass_;

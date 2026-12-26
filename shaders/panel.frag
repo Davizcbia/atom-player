@@ -8,7 +8,7 @@ layout(std140, binding = 0) uniform U {
     vec4 box;    // of the panel, in points of the screen: left, top, width, height
     vec4 how;    // corner, how much of it is there, how much of the button, how large a point of the window is
     vec4 screen; // width, height; light itself instead of numbers for an ordinary screen?, the number for white
-    vec4 button; // middle, radius, is the mouse on it
+    vec4 button; // middle, radius, is the mouse on it (1), is there a new version (2)
 } u;
 
 float rounded(vec2 p, vec2 half_, float r) { vec2 q = abs(p) - half_ + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
@@ -46,13 +46,17 @@ void main()
         vec2 p = px - u.button.xy;
         float d = length(p) - u.button.z, in_ = clamp(0.5 - d, 0.0, 1.0);
         if (in_ > 0.0) {
-            vec3 c = glass(px / u.screen.xy) + 0.10 * u.button.w + 0.16 * smoothstep(-1.6 * one, -0.4 * one, d);
+            vec3 c = glass(px / u.screen.xy) + 0.10 * mod(u.button.w, 2.0) + 0.16 * smoothstep(-1.6 * one, -0.4 * one, d);
             vec2 q = p / one;
             float sign_ = abs(rounded(q, vec2(9.0, 7.0), 2.6)) - 0.75; // a window with a side bar
             sign_ = min(sign_, max(abs(q.x + 3.2) - 0.75, abs(q.y) - 7.0));
             c = mix(c, vec3(0.90), clamp(0.5 - sign_ * one, 0.0, 1.0));
             vec4 b = vec4(shown(c), 1.0) * in_ * u.how.z;
             sum = b + sum * (1.0 - b.a);
+        }
+        if (u.button.w > 1.5) { // a green point at its edge
+            float dot_ = clamp(0.5 - (length(p - one * vec2(13.5, -13.5)) - 4.6 * one), 0.0, 1.0) * u.how.z;
+            sum = vec4(shown(vec3(0.20, 0.74, 0.35)) * dot_, dot_) + sum * (1.0 - dot_);
         }
     }
     o = sum;

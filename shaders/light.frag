@@ -96,7 +96,7 @@ vec3 galaxy(vec3 way, vec4 at, vec3 n, float side)
     vec3 c = mix(mine, vec3(1.0), 0.75) * (1.3 * exp(-off * off * 260.0) + 0.5 * exp(-off * 16.0)) * lit;
     float down = dot(way, n);
     if (abs(down) > 0.03) {
-        vec3 ex = normalize(cross(vec3(0.0, 1.0, 0.0), n)), ey = cross(n, ex), hit = u.eye.xyz + way * (dot(to, n) / down) - at.xyz;
+        vec3 ex = normalize(cross(vec3(0.0, 0.0, 1.0), n)), ey = cross(n, ex), hit = u.eye.xyz + way * (dot(to, n) / down) - at.xyz; // (against z: they come to lie level, never upright towards us)
         vec2 q = vec2(dot(hit, ex), dot(hit, ey)) / at.w;
         float rad = length(q) + 1e-4, th = atan(q.y, q.x) * side;
         float turn = th + 3.6 * log(rad) - time * 0.16; // arms, wound the way the threads go
@@ -425,7 +425,7 @@ vec3 sunRays(vec2 q)
 }
 
 
-// The white ring of ILLENIUM's show (24:30 to 25:46 of the recording), there of feathers, here of grains: the user wants them simple.
+// The white ring of ILLENIUM's show (24:30 to 25:46 of the recording), there of feathers, here of grains, kept simple.
 // light.frag and sim.comp know the same numbers. Measured: it goes off around everything, draws away above us ever more
 // slowly, and is still there when the next one comes.
 const float RINGY = 1.30;
@@ -650,7 +650,7 @@ vec3 shellGlow(vec3 way)
     }
     // large torn pieces close to us, at the edges of the picture
     if (out_ > 1.0) {
-        // torn like cloth, frayed along the way they fly; no separate strips: those looked like feathers, and the user wants none
+        // torn like cloth, frayed along the way they fly; no separate strips: those looked like feathers
         vec2 dir = m / out_;
         float far = log(out_) - u.at1.x * 0.045;
         float torn = clouds(dir * 4.4 + 40.0 + far * vec2(1.5, 1.1)) + 0.20 * (clouds(dir * 23.0 + 7.0 + far * vec2(2.2, -1.9)) - 0.5) + 0.10 * (clouds(dir * 61.0 + 3.0 + far * vec2(5.0, 4.0)) - 0.5);

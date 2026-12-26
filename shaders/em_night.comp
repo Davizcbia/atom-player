@@ -1,0 +1,14 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The stars' light, made a picture (as em_sum.comp).
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "ph_pose.glsl"
+#include "em.glsl"
+layout(std430, binding = 4) buffer Sum { uint n[]; } sum;
+layout(binding = 5, rgba16f) uniform writeonly image2D picture;
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), s = ivec2(e.pic.xy); if (p.x >= s.x || p.y >= s.y) return;
+    uint i = uint(p.y * s.x + p.x) * 3u; float I = float(sum.n[i]) / 4096., B = float(sum.n[i + 1u]) / 4096.; sum.n[i] = 0u; sum.n[i + 1u] = 0u;
+    float b = I > 0. ? clamp(B / I, 0., 1.) : 0.; imageStore(picture, p, vec4(mix(vec3(.80, .90, 1.), vec3(.50, .74, 1.), b) * I, 1.));
+}

@@ -150,7 +150,7 @@ void Conductor::next(int by)
     int k = int(scene_);
     for (int i = 0; i < kScenes; ++i) {
         k = (k + (by < 0 ? -1 : 1) + kScenes) % kScenes;
-        if (any ? may(Scene(k)) : (Scene(k) != Scene::Mark || logo_)) break;
+        if (any ? may(Scene(k)) : (!shelved(Scene(k)) && Scene(k) != Scene::Mark || logo_)) break;
     }
     if (forced_ >= 0) { force(k); return; } // held: the next one is held
     age_ = 0;
@@ -1327,7 +1327,7 @@ void Conductor::step(double dt, const Features& heard)
     look.flashColor = QVector3D(1, 1, 1) * 0.6f + look.tintColor * 0.4f;
 
     // The camera never stops, but stays nearly in front: a subject is only a guess at the depth of a flat picture, and from the
-    // side one sees that it is flat (the user, 2026-12-20). At most about 7 degrees round and 4 up or down by itself; what lies
+    // side one sees that it is flat. At most about 7 degrees round and 4 up or down by itself; what lies
     // far behind turns with the camera anyway (sim.comp, Stage::lightData), so the place keeps moving as before.
     const float t = float(t_);
     swayBy_ = towards(swayBy_, manner.sway, dt, 4);
@@ -1338,7 +1338,16 @@ void Conductor::step(double dt, const Features& heard)
     look.pitch = std::clamp(std::sin(t * 0.13f + 0.7f) * 0.045f + (scene_ == Scene::Sand || scene_ == Scene::Bowl || scene_ == Scene::Hole ? 0.05f : 0.f) + shake_ * 0.015f * std::sin(t * 83) + userPitch_, -0.40f, 0.40f);
     const float far = scene_ == Scene::Form ? 1.f : 1.06f;
     look.distance = towards(look.distance, 4.6f * far * userZoom_ - punch_ - 0.55f * build_, dt, 0.12); // a build draws us in
-    if (egg_) running(dt, f);
+    if (egg_) {
+        running(dt, f);
+        // Put forward or back: the picture comes up out of the dark at the new place instead of jumping there.
+        const double song = songWall_ > 0 ? eggSongAt(nowSeconds()) + eggOffset() : heard_;
+        if (wasAt_ >= 0 && !eggFixed_ && std::abs(song - wasAt_) > 1.5) leapAge_ = 0;
+        wasAt_ = song;
+        leapAge_ += dt;
+        const float up = float(std::clamp(leapAge_ / 0.35, 0.0, 1.0));
+        look.filmFade *= up * up * (3 - 2 * up);
+    }
 }
 
 double filmRecAt(double u); // Film.cpp: Film::recAt
@@ -1365,6 +1374,14 @@ void Conductor::eggNudge(double ahead, double sure)
     else corr_ += (mid - corr_) * 0.25;
 }
 
+void Conductor::eggMoved(double at, double wall)
+{
+    if (songWall_ > 0 && !bySound_) far_ = at - eggSongAt(wall); // the player goes on saying its own
+    else { songAt_ = at; songWall_ = wall; songPlaying_ = true; bySound_ = true; far_ = 0; }
+    corr_ = 0; nudges_ = 0; aheads_.clear();
+    heard_ = at;
+}
+
 void Conductor::egg(bool on, double at, bool playing, double wall, double length)
 {
     if (on && !egg_) {
@@ -1379,7 +1396,9 @@ void Conductor::egg(bool on, double at, bool playing, double wall, double length
         sweepAge_ = sinceEggDrop_ = 99;
         songWall_ = -1;
         bySound_ = false;
-        corr_ = 0;
+        corr_ = far_ = 0;
+        toldAt_ = wasAt_ = -1;
+        leapAge_ = 9;
         nudges_ = 0;
         aheads_.clear();
         cut_ = -1;
@@ -1406,8 +1425,8 @@ void Conductor::egg(bool on, double at, bool playing, double wall, double length
         songAt_ = eggSongAt(wall); songWall_ = wall; songPlaying_ = playing;
     }
     if (on && at >= 0 && wall > 0) {
+        if (songWall_ > 0 && std::abs(at - eggSongAt(wall)) > (bySound_ ? 3.0 : 1.5)) { aheads_.clear(); nudges_ = 0; far_ = 0; toldAt_ = wall; } // moved: what the sound said is old
         bySound_ = false;
-        if (songWall_ > 0 && std::abs(at - eggSongAt(wall)) > 1.5) { aheads_.clear(); nudges_ = 0; } // moved: what the sound said is old
         songAt_ = at; songWall_ = wall; songPlaying_ = playing;
         if (length > 1) songLength_ = length;
     }
@@ -1424,11 +1443,27 @@ void Conductor::running(double dt, const Features& f)
     if (sounds) heard_ += dt;
     sinceEggDrop_ += dt;
     eggBass_ = towards(eggBass_, f.bass, dt, 0.1);
+    look.phoenix = eggWhich_ == 1 || eggWhich_ == 2;
+    look.goBack = eggWhich_ == 3; // its clock is the song's own second
+    if (eggWhich_) { // the phoenix: its clock is the recording of the show's end; the two songs lie on it without a break
+        const double off = eggWhich_ == 1 ? -58.36 /* measured on the song itself, to 2 ms */ : eggWhich_ == 2 ? 0.86 : 0, whole = songLength_ > 1 ? songLength_ : eggWhich_ == 1 ? 366.25 : eggWhich_ == 2 ? 305.9 : 220.59;
+        if (eggFixed_) show_ += dt;
+        else show_ = (songWall_ > 0 ? eggSongAt(nowSeconds() + 0.012) + eggOffset() : heard_) + off;
+        eggAge_ += dt;
+        look.shape = 33;
+        look.world = look.own = look.ghost = look.bright = 1;
+        look.sign = look.core = look.build = look.melt = look.solid = look.dim = look.flash = look.white = 0;
+        look.yaw = look.pitch = 0;
+        look.filmAt = show_;
+        look.film = smooth(0.0, eggWhich_ == 1 && show_ - eggAge_ < -50 ? 2.4 : 0.8, eggAge_); // from the song's beginning the scene before melts slowly into the dark where the two angels are
+        look.filmFade = 1.f - smooth(whole + off - 4.0, whole + off - 0.3, show_);
+        return;
+    }
     if (eggFixed_) show_ += dt;
     else if (songWall_ > 0) {
         // The player says where the song is, the sound says how far off that is (eggNudge): the show's clock is the song's.
         // The recording (Film) starts at the song's 50.80 s, which is the show's 672.5 (11:12.5).
-        show_ = eggSongAt(nowSeconds() + 0.012) + corr_ - kFilmStart + 672.5; // the picture is seen about a frame later
+        show_ = eggSongAt(nowSeconds() + 0.012) + eggOffset() - kFilmStart + 672.5; // the picture is seen about a frame later
     } else {
         const double heard = heard_;
         // A drop near where the show has one: the show is put there (the song may be cut a little otherwise than in the show).

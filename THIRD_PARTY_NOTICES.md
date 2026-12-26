@@ -9,6 +9,8 @@ Atom Player is MIT-licensed (see LICENSE). The release package also contains:
 | Depth Anything V2 Small (ONNX export by onnx-community) | Apache-2.0 | https://huggingface.co/onnx-community/depth-anything-v2-small · https://github.com/DepthAnything/Depth-Anything-V2 |
 | Microsoft Visual C++ Redistributable | Microsoft software license | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
 
+The 81 album covers in `egg/phoenix/covers` of the release package (shown while the phoenix flies past them; not in this repository) belong to their record labels. They are **not** under the MIT license and may not be reused under it.
+
 The ground of the earth in the easter egg (`textures/earth8k.jpg`) is NASA imagery, not under copyright (see `textures/SOURCES.txt`).
 
 The Qt libraries are used unmodified and can be replaced by the user with other builds of the same version (they are separate DLL files next to `AtomPlayer.exe`).

@@ -1,0 +1,33 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The stars of the phoenix's sky: they come towards us, out of a place a little above the picture's middle, and pass by; the near ones faster.
+// (Measured on the recording: about a twentieth of their way a second.) Added up as the embers are (em_move.comp).
+layout(local_size_x = 256) in;
+#include "ph_pose.glsl"
+#include "em.glsl"
+layout(std430, binding = 4) buffer Sum { uint n[]; } sum; // light, light x how blue
+const vec2 STILL = vec2(.475, .357);
+void put(vec2 q, float R, float I, float blue, float chance)
+{
+    int W = int(e.pic.x), H = int(e.pic.y), r = min(int(ceil(R * 1.6)), 4); ivec2 c = ivec2(floor(q)); float k = I * 4096.;
+    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+        ivec2 a = c + ivec2(x, y); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue;
+        vec2 d = vec2(a) + .5 - q; float g = k * exp(-dot(d, d) / (R * R)); if (g < .4) continue; uint at = uint(a.y * W + a.x) * 3u;
+        atomicAdd(sum.n[at], uint(g + chance)); atomicAdd(sum.n[at + 1u], uint(g * blue + chance));
+    }
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; vec4 h = rnd(i, 3u); float T = u.a.w, far = mix(.55, 5., h.x), v = .062; // how far it starts; how fast we go
+    // From far away until it has passed us; then another begins.
+    float L = far / v, ph = h.y * L, n = floor((T + 200. + ph) / L), f = (T + 200. + ph) / L - n, z = far * (1. - f) + .10; vec4 g = rnd(i, uint(int(n)) + 5u), g2 = rnd(i, uint(int(n)) + 9001u);
+    vec2 way = (g.xy - .5) * vec2(2.7, 1.9) * far, p = STILL + way / z, p0 = STILL + way / (z + v * .020); // where it is, and was a moment ago
+    float bright = pow(g.z, 20.) * .45 + .62 * pow(g.w, 2.2) * (.35 + .65 * g.z), near = smoothstep(.0, .12, f) * smoothstep(1., .90, f);
+    // They lie in drifts, with darker places between.
+    vec2 c = g.xy * 9. + h.z * 3.; float drifts = .42 + 1.5 * smoothstep(.34, .66, fbm(c * .8 + 3.)); if (h.w > drifts) return;
+    vec2 q = ((p - u.eye.xy) * u.a.z / u.a.xy + .5) * e.pic.xy, q0 = ((p0 - u.eye.xy) * u.a.z / u.a.xy + .5) * e.pic.xy; if (any(lessThan(q, vec2(-6.))) || any(greaterThan(q, e.pic.xy + 6.))) return;
+    float px = u.a.z / 1920. * e.pic.x / u.a.x, R1 = (.36 + .30 * pow(g.z, 24.) + .016 / max(z, .15)) * px, R = max(R1, .58), I = bright * near * (R1 / R) * (.8 + .35 * sin(T * (1.3 + 4. * g2.x) + g2.y * 40.)) * 3.9;
+    float blue = clamp(g2.z * 1.1 - .1, 0., 1.), len = length(q - q0); int k = clamp(int(len / max(.5 * R, .5)) + 1, 1, 6);
+    for (int m = 0; m < k; m++) put(mix(q0, q, (float(m) + .5) / float(k)), R, I / float(k) * min(float(k), 1. + .5 * len / R), blue, h.x);
+    if (g.z > .985) put(q, R * 3., I * .07, blue, h.y); // the brightest have a breath of light round them
+}

@@ -1,6 +1,7 @@
 #pragma once
 #include "Beats.h"
 #include "Conductor.h"
+#include "SongSound.h"
 #include <QString>
 #include <atomic>
 #include <mutex>
@@ -9,7 +10,7 @@
 
 // Listens to one music program (not the whole computer) and keeps only a few numbers: how strong the
 // low, middle and high sound is, how loud it is, and when a beat lands. The samples are used and
-// thrown away at once: never stored, written or sent (the user's permission of 2026-12-18).
+// thrown away at once: never stored, written or sent.
 class Ear {
 public:
     ~Ear() { stop(); }
@@ -20,6 +21,8 @@ public:
     // when the last one sounded (seconds of the performance counter, as Windows stamps the sound). Only for the easter egg, to
     // keep its picture on the song; numbers only, kept in memory for 10 s and no longer. Fewer than n: not heard so long yet.
     int lows(float* out, int n, double* lastAt, int band = 0);
+    // The same, all three, four times: each a quarter of a hundredth earlier than the one before (Follow). How many there are.
+    int heard(Heard& out, int n);
     QString state();
     void test(const float* mono, int frames, double start) { feed(mono, frames, start); } // --synctest: as if heard
 
@@ -46,6 +49,10 @@ private:
     float ring_[3][kRing] = {};
     int ringN_ = 0, ringHead_ = 0;
     double ringAt_ = 0;
+    static constexpr int kFine = 4 * kRing; // the same 10 s in quarters of a hundredth: mean squares, which add up
+    float fine_[3][kFine] = {}, qL_ = 0, qM_ = 0, qH_ = 0;
+    int fineN_ = 0, fineHead_ = 0;
+    double fineAt_ = 0;
 };
 
 // The audio sessions of the music programs on the default output.

@@ -94,7 +94,8 @@ void Solid::setCover(const QImage& picture)
 
 bool Solid::build(const QSize& size)
 {
-    const int samples = rhi_->supportedSampleCounts().contains(4) ? 4 : 1;
+    int samples = 1;
+    for (int n : rhi_->supportedSampleCounts()) if (n <= wanted_) samples = std::max(samples, n);
     rt_.reset();
     many_.reset();
     out_.reset(rhi_->newTexture(QRhiTexture::RGBA16F, size, 1, QRhiTexture::RenderTarget));
@@ -180,7 +181,8 @@ bool Solid::frame(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const QSiz
         u->uploadStaticBuffer(mesh_.get(), points.data());
         u->uploadStaticBuffer(index_.get(), triangles.data());
     }
-    if (!out_ || out_->pixelSize() != size) {
+    if (!out_ || out_->pixelSize() != size || again_) {
+        again_ = false;
         changed = true;
         if (!build(size)) { out_.reset(); on_ = false; return true; }
     }

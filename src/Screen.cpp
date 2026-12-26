@@ -51,6 +51,8 @@ void askSettings(const wchar_t* place, Display& d, bool& managed)
         if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || wcscmp(source.viewGdiDeviceName, place) != 0) continue;
         const LUID card = paths[k].targetInfo.adapterId;
         const UINT32 id = paths[k].targetInfo.id;
+        const DISPLAYCONFIG_RATIONAL r = paths[k].targetInfo.refreshRate;
+        if (r.Denominator && r.Numerator / r.Denominator >= 20) d.hz = double(r.Numerator) / r.Denominator;
         DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
         name.header = {DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof name, card, id};
         if (DisplayConfigGetDeviceInfo(&name.header) == ERROR_SUCCESS) d.name = QString::fromWCharArray(name.monitorFriendlyDeviceName).trimmed();
@@ -74,8 +76,8 @@ void askSettings(const wchar_t* place, Display& d, bool& managed)
 
 QString Display::note() const
 {
-    return QStringLiteral("%1, %2, %3 bit, white %4, peak %5, full %6 nits, P3 %7 in 100%8").arg(name.isEmpty() ? QStringLiteral("a screen") : name, QLatin1String(mode == Bright ? "HDR" : mode == Wide ? "managed colour" : "SDR")).arg(bits)
-        .arg(white, 0, 'f', 0).arg(peak, 0, 'f', 0).arg(full, 0, 'f', 0).arg(p3 * 100, 0, 'f', 0).arg(QLatin1String(canHdr && mode != Bright ? ", HDR is off" : ""));
+    return QStringLiteral("%1, %2, %3 bit, white %4, peak %5, full %6 nits, P3 %7 in 100%8, %9 Hz").arg(name.isEmpty() ? QStringLiteral("a screen") : name, QLatin1String(mode == Bright ? "HDR" : mode == Wide ? "managed colour" : "SDR")).arg(bits)
+        .arg(white, 0, 'f', 0).arg(peak, 0, 'f', 0).arg(full, 0, 'f', 0).arg(p3 * 100, 0, 'f', 0).arg(QLatin1String(canHdr && mode != Bright ? ", HDR is off" : "")).arg(hz, 0, 'f', 2);
 }
 
 Display displayOf(void* window)
@@ -86,6 +88,9 @@ Display displayOf(void* window)
     MONITORINFOEXW info{};
     info.cbSize = sizeof info;
     if (!GetMonitorInfoW(monitor, &info)) return d;
+    DEVMODEW mode{};
+    mode.dmSize = sizeof mode;
+    if (EnumDisplaySettingsExW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode, 0) && mode.dmDisplayFrequency >= 20) d.hz = mode.dmDisplayFrequency;
     bool managed = false;
     askSettings(info.szDevice, d, managed);
     // A factory answers with what was true when it was made. All cards are asked: on a laptop the screen often hangs on the weaker one.
@@ -133,6 +138,7 @@ Display pretendDisplay(const QString& what)
     auto n = [&](int k, float other) { return k < w.size() && !w[k].isEmpty() ? w[k].toFloat() : other; };
     Display d;
     d.name = what;
+    d.hz = std::max(20.f, n(5, 60));
     if (w[0] == "hdr") { d.mode = Display::Bright; d.canHdr = true; d.bits = 10; d.peak = n(1, 1000); d.white = n(2, 200); d.full = n(3, 250); d.p3 = n(4, 0.98f); }
     else if (w[0] == "wcg") { d.mode = Display::Wide; d.bits = 10; d.p3 = n(1, 0.98f); }
     else { d.bits = w[0] == "10bit" ? 10 : 8; d.p3 = n(1, 0.74f); }
@@ -259,4 +265,10 @@ bool Chain::make(const QSize& size, Output::Format format)
     return true;
 }
 void Chain::wait() { if (room_) WaitForSingleObjectEx(room_, 200, TRUE); }
-void Chain::present() { if (chain_) chain_->Present(1, 0); }
+void Chain::present(int every)
+{
+    if (!chain_) return;
+    every = std::clamp(every, 1, 4);
+    if (every != every_) { every_ = every; chain_->SetMaximumFrameLatency(every > 1 ? 1 : 2); } // two of those that stay long would be late to the music
+    chain_->Present(UINT(every), 0);
+}

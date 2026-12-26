@@ -1,4 +1,5 @@
 #include "Desk.h"
+#include "Words.h"
 #include <QCoreApplication>
 #include <shellapi.h>
 
@@ -110,9 +111,9 @@ LRESULT CALLBACK Desk::trayProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (what == WM_LBUTTONUP || what == NIN_SELECT || what == NIN_KEYSELECT) { if (self->picked) self->picked(1); return 0; }
         if (what == WM_CONTEXTMENU) {
             HMENU menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING, 1, L"退出壁纸，回到窗口");
+            AppendMenuW(menu, MF_STRING, 1, reinterpret_cast<const wchar_t*>(Words::of("退出壁纸，回到窗口").utf16()));
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(menu, MF_STRING, 2, L"关闭 Atom Player");
+            AppendMenuW(menu, MF_STRING, 2, reinterpret_cast<const wchar_t*>(Words::of("关闭 Atom Player").utf16()));
             POINT p{};
             GetCursorPos(&p);
             SetForegroundWindow(w); // so a click elsewhere closes the menu

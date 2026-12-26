@@ -10,4 +10,14 @@ set OUT=%1
 if "%OUT%"=="" set OUT=build
 if not exist %OUT%\CMakeCache.txt cmake -S . -B %OUT% -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=%QTDIR% || exit /b 1
 cmake --build %OUT% || exit /b 1
+rem Qt's qsb gives up on a shader that takes the compiler longer than half a minute (when the computer is busy) and says nothing: the
+rem program would then compile it itself at every start. Those are found here and done again, few at a time.
+for /l %%n in (1,1,3) do call :look || cmake --build %OUT% -j 2 || exit /b 1
+call :look || (echo ERROR: some shaders are still not compiled & exit /b 1)
 if not exist %OUT%\Qt6Gui.dll %QTDIR%\bin\windeployqt.exe --release --no-translations %OUT%\AtomPlayer.exe >nul
+exit /b 0
+
+:look
+set BAD=0
+for %%f in (%OUT%\.qsb\shaders\*.qsb) do %QTDIR%\bin\qsb.exe --dump "%%f" | findstr /c:"DXBC" >nul || (echo not compiled: %%~nf & del "%%f" & set BAD=1)
+exit /b %BAD%

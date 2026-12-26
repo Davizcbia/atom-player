@@ -6,7 +6,7 @@
 
 namespace {
 constexpr float kThreads = 480; // also in paint.comp
-constexpr int kDrawData = 148;  // numbers for paint.comp
+constexpr int kDrawData = 152;  // numbers for paint.comp
 constexpr int kLightData = 64 + Look::kNodes * 8;  // numbers for light.frag
 QShader shader(const char* name)
 {
@@ -19,14 +19,8 @@ bool Stage::init(QRhi* rhi, QRhiRenderPassDescriptor* finalPass, int count)
 {
     rhi_ = rhi;
     finalPass_ = finalPass;
-    count_ = std::max(256, count / 256 * 256);
     if (!rhi->isFeatureSupported(QRhi::Compute) || !rhi->isFeatureSupported(QRhi::DrawIndirect)) { error = QStringLiteral("this graphics card cannot run compute shaders"); return false; }
 
-    const quint32 bytes = quint32(count_) * 32;
-    particles_.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bytes));
-    for (auto& h : home_) h.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bytes));
-    dots_.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer, bytes));
-    hide_.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer, bytes / 2));
     many_.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::IndirectBuffer | QRhiBuffer::StorageBuffer, 32));
     simU_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 240 + Look::kNodes * 32));
     drawU_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kDrawData * 4));
@@ -35,7 +29,7 @@ bool Stage::init(QRhi* rhi, QRhiRenderPassDescriptor* finalPass, int count)
     lightU_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kLightData * 4));
     layU_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
     if (!lightU_->create() || !layU_->create()) { error = QStringLiteral("no memory for the light"); return false; }
-    if (!particles_->create() || !home_[0]->create() || !home_[1]->create() || !simU_->create() || !drawU_->create() || !dots_->create() || !hide_->create() || !many_->create() || !finalU_->create() || !screenU_->create()) {
+    if (!simU_->create() || !drawU_->create() || !many_->create() || !finalU_->create() || !screenU_->create()) {
         error = QStringLiteral("no memory for the particles");
         return false;
     }
@@ -49,45 +43,111 @@ bool Stage::init(QRhi* rhi, QRhiRenderPassDescriptor* finalPass, int count)
     if (!solid_.init(rhi)) { error = QStringLiteral("no memory for the screens"); return false; }
 
     using B = QRhiShaderResourceBinding;
-    simSrb_.reset(rhi->newShaderResourceBindings());
-    simSrb_->setBindings({B::bufferLoadStore(0, B::ComputeStage, particles_.get()), B::bufferLoadStore(1, B::ComputeStage, home_[0].get()),
-                          B::bufferLoadStore(2, B::ComputeStage, home_[1].get()), B::uniformBuffer(3, B::ComputeStage, simU_.get()),
-                          B::sampledTexture(4, B::ComputeStage, body_.get(), sampler_.get()),
-                          B::sampledTexture(5, B::ComputeStage, logo_.get(), sampler_.get())});
-    simSrb_->create();
+    if (!make(hold_, count)) { error = QStringLiteral("no memory for the particles"); return false; }
     sim_.reset(rhi->newComputePipeline());
     sim_->setShaderStage({QRhiShaderStage::Compute, shader("sim.comp")});
-    sim_->setShaderResourceBindings(simSrb_.get());
+    sim_->setShaderResourceBindings(hold_.sim.get());
     if (!sim_->create()) { error = QStringLiteral("the simulation shader failed"); return false; }
 
-    paintSrb_.reset(rhi->newShaderResourceBindings());
-    paintSrb_->setBindings({B::bufferLoad(0, B::ComputeStage, particles_.get()), B::bufferLoad(1, B::ComputeStage, home_[0].get()), B::bufferLoad(2, B::ComputeStage, home_[1].get()),
-                            B::uniformBuffer(3, B::ComputeStage, drawU_.get()), B::bufferLoadStore(4, B::ComputeStage, dots_.get()),
-                            B::bufferLoadStore(5, B::ComputeStage, hide_.get()), B::bufferLoadStore(6, B::ComputeStage, many_.get())});
-    paintSrb_->create();
     paint_.reset(rhi->newComputePipeline());
     paint_->setShaderStage({QRhiShaderStage::Compute, shader("paint.comp")});
-    paint_->setShaderResourceBindings(paintSrb_.get());
+    paint_->setShaderResourceBindings(hold_.paint.get());
     if (!paint_->create()) { error = QStringLiteral("the painting shader failed"); return false; }
 
     // The particles start scattered and fly in.
-    std::vector<float> start(size_t(count_) * 8);
+    const int many = hold_.count;
+    std::vector<float> start(size_t(many) * 8);
     std::mt19937 rng(7);
     std::uniform_real_distribution<float> uni(-1.f, 1.f);
-    for (int i = 0; i < count_; ++i) {
+    for (int i = 0; i < many; ++i) {
         float* p = &start[size_t(i) * 8];
         p[0] = uni(rng) * 4; p[1] = uni(rng) * 2.5f; p[2] = uni(rng) * 3 - 1; p[3] = 1;
         p[4] = p[5] = p[6] = 0; p[7] = uni(rng) * 0.5f + 0.5f;
     }
-    pending_.assign(size_t(count_) * 8, 0.f);
+    pending_.assign(size_t(many) * 8, 0.f);
     QRhiResourceUpdateBatch* u = rhi->nextResourceUpdateBatch();
-    u->uploadStaticBuffer(particles_.get(), start.data());
-    u->uploadStaticBuffer(home_[0].get(), pending_.data());
-    u->uploadStaticBuffer(home_[1].get(), pending_.data());
+    u->uploadStaticBuffer(hold_.particles.get(), start.data());
+    u->uploadStaticBuffer(hold_.home[0].get(), pending_.data());
+    u->uploadStaticBuffer(hold_.home[1].get(), pending_.data());
     QRhiCommandBuffer* cb = nullptr;
     if (rhi->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess) { cb->resourceUpdate(u); rhi->endOffscreenFrame(); }
     else u->release();
     return true;
+}
+
+bool Stage::make(Hold& h, int count)
+{
+    using B = QRhiShaderResourceBinding;
+    h = {};
+    count = std::max(256, count / 256 * 256);
+    const quint32 bytes = quint32(count) * 32;
+    h.particles.reset(rhi_->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bytes));
+    for (auto& one : h.home) one.reset(rhi_->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bytes));
+    h.dots.reset(rhi_->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer, bytes));
+    h.hide.reset(rhi_->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer, bytes / 2));
+    if (!h.particles->create() || !h.home[0]->create() || !h.home[1]->create() || !h.dots->create() || !h.hide->create()) { h = {}; return false; }
+    h.sim.reset(rhi_->newShaderResourceBindings());
+    h.sim->setBindings({B::bufferLoadStore(0, B::ComputeStage, h.particles.get()), B::bufferLoadStore(1, B::ComputeStage, h.home[0].get()),
+                        B::bufferLoadStore(2, B::ComputeStage, h.home[1].get()), B::uniformBuffer(3, B::ComputeStage, simU_.get()),
+                        B::sampledTexture(4, B::ComputeStage, body_.get(), sampler_.get()),
+                        B::sampledTexture(5, B::ComputeStage, logo_.get(), sampler_.get())});
+    h.paint.reset(rhi_->newShaderResourceBindings());
+    h.paint->setBindings({B::bufferLoad(0, B::ComputeStage, h.particles.get()), B::bufferLoad(1, B::ComputeStage, h.home[0].get()), B::bufferLoad(2, B::ComputeStage, h.home[1].get()),
+                          B::uniformBuffer(3, B::ComputeStage, drawU_.get()), B::bufferLoadStore(4, B::ComputeStage, h.dots.get()),
+                          B::bufferLoadStore(5, B::ComputeStage, h.hide.get()), B::bufferLoadStore(6, B::ComputeStage, many_.get())});
+    if (!h.sim->create() || !h.paint->create()) { h = {}; return false; }
+    h.count = count;
+    return true;
+}
+
+std::vector<int> Stage::smooths() const
+{
+    std::vector<int> out;
+    for (int s : rhi_->supportedSampleCounts()) if (s == 1 || s == 2 || s == 4 || s == 8) out.push_back(s);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+bool Stage::setNext(CoverData cover)
+{
+    const int count = int(cover.homes.size() / 8);
+    coming_ = {};
+    comingSent_ = 0;
+    if (count < 256 || !make(coming_, count)) return false;
+    comingCover_ = std::move(cover);
+    return true;
+}
+
+void Stage::takeNext()
+{
+    if (!nextReady()) return;
+    if (!start_) {
+        startU_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
+        if (!startU_->create()) return;
+    }
+    using B = QRhiShaderResourceBinding;
+    startSrb_.reset(rhi_->newShaderResourceBindings());
+    startSrb_->setBindings({B::bufferLoadStore(0, B::ComputeStage, coming_.particles.get()), B::uniformBuffer(3, B::ComputeStage, startU_.get())});
+    startSrb_->create();
+    if (!start_) {
+        start_.reset(rhi_->newComputePipeline());
+        start_->setShaderStage({QRhiShaderStage::Compute, shader("start.comp")});
+        start_->setShaderResourceBindings(startSrb_.get());
+        if (!start_->create()) { start_.reset(); coming_ = {}; return; }
+    }
+    hold_ = std::move(coming_);
+    coming_ = {};
+    scatter_ = true;
+    first_ = false; // its places are on the card already
+    to_ = 0;
+    mix_ = 0;
+    havePending_ = false;
+    haveBody_ = true;
+    pending_ = {};
+    take(comingCover_, 0);
+    gainOf_[1] = gainOf_[0];
+    markOf_[1] = markOf_[0];
+    comingCover_ = {};
 }
 
 bool Stage::useFilm(const QString& path, bool quick)
@@ -99,11 +159,33 @@ bool Stage::useFilm(const QString& path, bool quick)
     return true;
 }
 
+bool Stage::usePhoenix(const QString& folder, bool quick)
+{
+    phoenixOk_ = phoenix_.load(folder) && phoenix_.init(rhi_, finalPass_);
+    if (!phoenixOk_) { error = phoenix_.error; return false; }
+    phoenix_.waits = quick;
+    if (!size_.isEmpty()) phoenix_.resize(size_, out_);
+    return true;
+}
+
+bool Stage::useGoBack(const QString& folder, bool quick)
+{
+    goBackOk_ = goBack_.load(folder) && goBack_.init(rhi_, finalPass_);
+    if (!goBackOk_) { error = goBack_.error; return false; }
+    goBack_.waits = quick;
+    goBack_.bySong = true;
+    if (!size_.isEmpty()) goBack_.resize(size_, out_);
+    return true;
+}
+
 void Stage::resize(const QSize& pixels)
 {
     out_ = pixels;
-    if (filmOk_ && !pixels.isEmpty()) film_.resize(scale_ > 0.999f ? pixels : QSize(std::max(1, qRound(pixels.width() * scale_)), std::max(1, qRound(pixels.height() * scale_))), pixels);
-    const QSize inner = scale_ > 0.999f ? pixels : QSize(std::max(1, qRound(pixels.width() * scale_)), std::max(1, qRound(pixels.height() * scale_)));
+    const float most = 8192.f / std::max(1, std::max(pixels.width(), pixels.height())), scale = scale_ > 1 ? std::max(1.f, std::min(scale_, most)) : scale_;
+    const QSize inner = std::abs(scale - 1) < 0.001f ? pixels : QSize(std::max(1, qRound(pixels.width() * scale)), std::max(1, qRound(pixels.height() * scale)));
+    if (phoenixOk_ && !pixels.isEmpty()) phoenix_.resize(inner, pixels);
+    if (goBackOk_ && !pixels.isEmpty()) goBack_.resize(inner, pixels);
+    if (filmOk_ && !pixels.isEmpty()) film_.resize(inner, pixels);
     if (inner == size_ || pixels.isEmpty()) return;
     size_ = inner;
     ++made_;
@@ -247,6 +329,16 @@ void Stage::resize(const QSize& pixels)
     pane_->setShaderResourceBindings(paneSrb_.get());
     pane_->setRenderPassDescriptor(accumPass_.get());
     if (!pane_->create()) error = QStringLiteral("a shader failed: pane");
+    if (!sandU_) { sandU_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 80)); sandU_->create(); }
+    sandSrb_.reset(rhi_->newShaderResourceBindings());
+    sandSrb_->setBindings({B::uniformBuffer(0, B::FragmentStage, sandU_.get()), B::sampledTexture(1, B::FragmentStage, body_.get(), sampler_.get())});
+    sandSrb_->create();
+    sandP_.reset(rhi_->newGraphicsPipeline());
+    sandP_->setTargetBlends({add});
+    sandP_->setShaderStages({{QRhiShaderStage::Vertex, full}, {QRhiShaderStage::Fragment, shader("sand.frag")}});
+    sandP_->setShaderResourceBindings(sandSrb_.get());
+    sandP_->setRenderPassDescriptor(accumPass_.get());
+    if (!sandP_->create()) error = QStringLiteral("a shader failed: sand");
     plain(down_, "down.frag", downSrb_[0].get(), levelPass_.get());
     also_.reset(rhi_->newGraphicsPipeline()); // the same, added to what is there
     also_->setTargetBlends({add});
@@ -260,7 +352,9 @@ void Stage::resize(const QSize& pixels)
 
 void Stage::setScale(float s)
 {
-    scale_ = std::clamp(s, 0.25f, 1.f);
+    s = std::clamp(s, 0.25f, 1.5f);
+    if (std::abs(s - scale_) < 0.001f) return;
+    scale_ = s;
     if (!out_.isEmpty()) resize(out_);
 }
 
@@ -285,22 +379,29 @@ void Stage::bindSolid()
     alsoSrb_->create();
 }
 
-void Stage::setCover(const CoverData& cover)
+void Stage::setCover(CoverData cover)
 {
-    if (int(cover.homes.size()) != count_ * 8) return;
-    pending_ = cover.homes;
+    if (int(cover.homes.size()) != hold_.count * 8) return;
+    const int into = first_ ? 0 : 1 - to_;
+    pending_ = std::move(cover.homes);
+    sent_ = 0;
+    havePending_ = true;
+    take(cover, into);
+    if (first_) { gainOf_[1] = gainOf_[0]; markOf_[1] = markOf_[0]; }
+}
+
+void Stage::take(const CoverData& cover, int into)
+{
     solid_.setCover(cover.picture);
     solid_.setSigns(cover.signs.sheet);
-    havePending_ = true;
     pendingBody_ = cover.body;
     aspect_ = cover.aspect;
     centre_ = cover.centre;
     reach_ = cover.reach;
     setLogos(cover.logos);
-    const int into = first_ ? 0 : 1 - to_;
     // How bright one particle is, so that all of them together are as bright as the flat cover.
     gainOf_[into] = cover.area / (std::max(1, cover.front) * 0.77f);
-    if (first_) gainOf_[1] = gainOf_[0];
+    markOf_[into] = cover.mark ? 1.f : 0.f;
 }
 
 void Stage::setLogos(const std::vector<Logo>& logos)
@@ -345,7 +446,8 @@ bool Stage::lightData(const Look& look, const QMatrix4x4& whole, const QMatrix4x
         QVector3D n = (second ? QVector3D(-0.86f, 0.10f, 0.60f) : QVector3D(0.78f, 0.30f, 0.64f)).normalized();
         n = QVector3D(n.x() * ca - n.y() * sa, n.x() * sa + n.y() * ca, n.z());
         n = QVector3D(n.x(), n.y() * ct - n.z() * st, n.y() * st + n.z() * ct);
-        QVector3D c = second ? QVector3D(1.62f * (1 - over) + 0.02f, 0.48f + 0.36f * sa, -1.6f) : QVector3D(-1.66f * std::sqrt(std::max(ca, 0.f)) + 0.35f * over, 0.45f - 1.92f * sa * sa, -1.4f);
+        n = (n * (1 - over) + QVector3D(0, second ? -1.f : 1.f, 0) * over).normalized(); // one above the other they are parallel
+        QVector3D c = second ? QVector3D(1.62f * (1 - over) + 0.02f, 0.48f + 0.74f * sa, -1.6f + 0.2f * over) : QVector3D(-1.66f * std::sqrt(std::max(ca, 0.f)) + 0.46f * over, 0.45f - 1.78f * sa * sa, -1.4f);
         c.setX(side * 1.25f + (c.x() - side * 1.25f) * open);
         c.setY(0.30f + (c.y() - 0.30f) * open);
         const float s0 = second ? 1.68f : 1.76f, s1 = second ? 2.2f : 2.1f;
@@ -390,13 +492,37 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     time_ += dt;
     ++frames_;
     QRhiResourceUpdateBatch* u = rhi_->nextResourceUpdateBatch();
-    if (havePending_) {
-        havePending_ = false;
+    if (scatter_) {
+        scatter_ = false;
+        const float n[4] = {float(hold_.count), 0, 0, 0};
+        u->updateDynamicBuffer(startU_.get(), 0, sizeof n, n);
+        cb->beginComputePass(u);
+        cb->setComputePipeline(start_.get());
+        cb->setShaderResources(startSrb_.get());
+        cb->dispatch(hold_.count / 256, 1, 1);
+        cb->endComputePass();
+        u = rhi_->nextResourceUpdateBatch();
+    }
+    // Many particles are many bytes: more than the usual number goes to the card in pieces, a few pictures long, so none of them is late.
+    constexpr size_t kPiece = 8u << 20;
+    if (havePending_ && first_) { first_ = false; to_ = 0; mix_ = 0; havePending_ = false; haveBody_ = true; u->uploadStaticBuffer(hold_.home[0].get(), pending_.data()); u->uploadStaticBuffer(hold_.home[1].get(), pending_.data()); }
+    else if (havePending_) {
+        const size_t all = pending_.size() * 4, piece = all <= (20u << 20) ? all : std::min(kPiece, all - sent_);
+        u->uploadStaticBuffer(hold_.home[1 - to_].get(), quint32(sent_), quint32(piece), reinterpret_cast<const char*>(pending_.data()) + sent_);
+        sent_ += piece;
+        if (sent_ >= all) { havePending_ = false; haveBody_ = true; to_ = 1 - to_; }
+    } else if (coming_.count > 0 && !nextReady()) {
+        const size_t all = size_t(coming_.count) * 32, piece = std::min(kPiece, all - comingSent_);
+        u->uploadStaticBuffer(coming_.home[0].get(), quint32(comingSent_), quint32(piece), reinterpret_cast<const char*>(comingCover_.homes.data()) + comingSent_);
+        comingSent_ += piece;
+        if (nextReady()) comingCover_.homes = {};
+    }
+    if (haveBody_ && !havePending_) {
+        haveBody_ = false;
+        pending_ = {};
         QRhiTextureSubresourceUploadDescription field(pendingBody_.data(), quint32(pendingBody_.size() * sizeof(float)));
         u->uploadTexture(body_.get(), QRhiTextureUploadDescription({0, 0, field}));
         haveLogo_ = true;
-        if (first_) { first_ = false; to_ = 0; mix_ = 0; u->uploadStaticBuffer(home_[0].get(), pending_.data()); u->uploadStaticBuffer(home_[1].get(), pending_.data()); }
-        else { to_ = 1 - to_; u->uploadStaticBuffer(home_[to_].get(), pending_.data()); }
     }
     if (!logos_.empty() && logoNow_ != look.markPick % int(logos_.size())) {
         logoNow_ = look.markPick % int(logos_.size());
@@ -425,13 +551,18 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     }
     mix_ = std::clamp(mix_ + (to_ ? dt : -dt) / 2.8f, 0.f, 1.f);
 
+    // Half the view where the cover stands.
+    const float half = std::tan(kFovDegrees * 0.5f * 3.14159265f / 180), wideOf = float(size_.width()) / float(size_.height());
+    const float corner = half * wideOf * kCameraDistance, still = markOf_[0] + (markOf_[1] - markOf_[0]) * mix_;
+    air_ = sand_[0] > 0 ? 0.f : std::min(1.f, air_ + dt / 2);
+    const float sand = sand_[0] > 0 ? 10 + std::max(sand_[1], -5.f) : -air_ * still; // corner: half the width
     const float* four = look.shape == 26 ? look.ring : look.shape == 27 ? look.rope : look.shape == 28 ? look.nodes : look.shape == 29 ? look.charge : look.shape == 30 ? look.shell : look.shape == 31 ? look.field : look.shape == 32 ? look.arcs : look.shape == 33 ? look.egg : look.twins;
     float simData[60 + Look::kNodes * 8] = {
         float(time_), dt, mix_, float(frames_ % 4096),
         look.spring, look.damping, look.release, look.sandOrder,
         look.flow, look.flowScale, look.flowSpeed, look.swirl,
         look.burst, look.kick, look.gravity, look.floorY,
-        look.homeScale, look.depthScale, look.pull, float(count_),
+        look.homeScale, look.depthScale, look.pull, float(hold_.count),
         look.threads, kThreads, look.threadLength, look.threadSet,
         look.world, float(look.shape), look.worldAge, look.strands,
         look.bass, look.lift, aspect_, look.yaw,
@@ -441,7 +572,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
         logoTall_, look.travel, look.melt, look.run,
         look.wave[0], look.wave[1], look.wave[2], look.wave[3],
         four[0], four[1], four[2], four[3],
-        look.ringLean, look.ringLong, look.surfs, 0};
+        look.ringLean, look.ringLong, sand > 0 ? corner : look.surfs, sand};
     memcpy(simData + 60, look.node, sizeof look.node);
     memcpy(simData + 60 + Look::kNodes * 4, look.lamp, sizeof look.lamp);
     u->updateDynamicBuffer(simU_.get(), 0, look.shape == 28 || look.shape >= 30 ? sizeof simData : 240, simData);
@@ -459,9 +590,11 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     float drawData[kDrawData];
     memcpy(drawData, view.constData(), 64);
     memcpy(drawData + 16, proj.constData(), 64);
-    float rest[116] = {
+    // Only some of the particles: the last tenth of them comes and goes softly (paint.comp), so the light is that of a twentieth fewer.
+    const float share = share_ < 1 ? share_ * 0.95f : 1.f, dense = float(hold_.count) * share_ / 600000.f;
+    float rest[120] = {
         w, h, look.size * h / 1080.f, gain,
-        look.bright * (1 - decay) / share_, look.shutter, look.distance, look.aperture,
+        look.bright * dim_ * (1 - decay) / share, look.shutter, look.distance, look.aperture,
         look.tintColor.x(), look.tintColor.y(), look.tintColor.z(), look.tint,
         look.hotColor.x(), look.hotColor.y(), look.hotColor.z(), look.heat,
         mix_, float(time_), look.twinkle, look.fog,
@@ -474,11 +607,14 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
         look.sun.x(), look.sun.y(), look.sun.z(), look.homeScale,
         look.own, look.lift, look.depthScale, look.colorSet + 1000.f * look.sweep,
         hasLogo_ ? 1.f : 0.f, hasLogo_ ? look.sign : 0.f, look.mark, look.ghost,
-        float(count_), look.trace, look.dust, look.run};
+        float(hold_.count), look.trace, look.dust, look.run};
     for (int k = 0; k < 6; ++k) for (int c = 0; c < 4; ++c) { rest[60 + k * 4 + c] = look.ball[k][c]; rest[84 + k * 4 + c] = look.ballColor[k][c]; }
     for (int c = 0; c < 4; ++c) rest[108 + c] = four[c];
     rest[112] = share_;
     rest[113] = look.shape == 33 ? 1.f : 0.f; // the easter egg: nothing of the cover is seen
+    rest[114] = sand;
+    rest[115] = corner;
+    rest[116] = std::min(1.f, dense); // as many as the looks were made with, or fewer
     if (look.shape == 19) rest[108] = look.wide;
     if (look.shape == 22) rest[108] = look.worldAge;
     if (look.shape == 20) rest[108] = float(std::fmod(look.beatAt, 256.0));
@@ -493,12 +629,18 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
                                  output_.format == Output::Linear ? 1.f : 0.f, output_.white, output_.head, output_.headFull, output_.wide, 0, 0, 0};
     u->updateDynamicBuffer(finalU_.get(), 0, sizeof finalData, finalData);
 
+    const bool sandy = sand > 0 && sand_[1] < 1.45f;
+    if (sandy) {
+        const float n[20] = {eye.x(), eye.y(), eye.z(), sand_[1], view(0, 0), view(0, 1), view(0, 2), corner, view(1, 0), view(1, 1), view(1, 2), sand_[2],
+                             -view(2, 0), -view(2, 1), -view(2, 2), 1 - decay, half * wideOf, half, h, sand_[3]};
+        u->updateDynamicBuffer(sandU_.get(), 0, sizeof n, n);
+    }
     float lightNumbers[kLightData] = {};
     const bool lights = lightData(look, proj * view, view, eye, lightNumbers);
     if (lights) {
-        const float share[4] = {1 - decay, h, 0, 0};
+        const float own[4] = {1 - decay, h, 0, 0};
         u->updateDynamicBuffer(lightU_.get(), 0, sizeof lightNumbers, lightNumbers);
-        u->updateDynamicBuffer(layU_.get(), 0, sizeof share, share);
+        u->updateDynamicBuffer(layU_.get(), 0, sizeof own, own);
     }
     if (solid_.frame(cb, u, size_, look, proj * view, eye, float(time_))) bindSolid();
     if (over) {
@@ -506,25 +648,28 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
         over->upload(u, *this, out_);
     }
     // The easter egg's film part: alone, the particles are not worked out at all.
-    const bool egg = filmOk_ && look.shape == 33, filmAlone = egg && look.film > 0.999f;
+    const bool bird = phoenixOk_ && look.shape == 33 && look.phoenix, whirl = goBackOk_ && look.shape == 33 && look.goBack, egg = bird || whirl || (filmOk_ && look.shape == 33 && !look.phoenix && !look.goBack), filmAlone = egg && look.film > 0.999f;
+    if (!bird) phoenix_.discs.rest();
     if (filmAlone) {
-        film_.prepare(cb, u, look.filmAt, look.filmFade, output_, 1.f);
+        if (bird) phoenix_.prepare(cb, u, look.filmAt, look.filmFade, output_, 1.f);
+        else if (whirl) goBack_.prepare(cb, u, look.filmAt, look.filmFade, output_, 1.f);
+        else film_.prepare(cb, u, look.filmAt, look.filmFade, output_, 1.f);
         if (u) { cb->resourceUpdate(u); u = nullptr; }
         cb->beginPass(target, Qt::black, {1.f, 0});
-        film_.draw(cb);
+        if (bird) phoenix_.draw(cb); else if (whirl) goBack_.draw(cb); else film_.draw(cb);
         if (over) over->draw(cb);
         cb->endPass();
         return;
     }
     cb->beginComputePass(u);
     cb->setComputePipeline(sim_.get());
-    cb->setShaderResources();
-    cb->dispatch(count_ / 256, 1, 1);
+    cb->setShaderResources(hold_.sim.get());
+    cb->dispatch(hold_.count / 256, 1, 1);
     cb->endComputePass();
     cb->beginComputePass();
     cb->setComputePipeline(paint_.get());
-    cb->setShaderResources();
-    cb->dispatch(count_ / 256, 1, 1);
+    cb->setShaderResources(hold_.paint.get());
+    cb->dispatch(hold_.count / 256, 1, 1);
     cb->endComputePass();
 
     if (lights) {
@@ -549,10 +694,11 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
         cb->setVertexInput(0, 1, &input);
         cb->drawIndirect(many_.get(), command * 16, 1);
     };
-    particles(mask_.get(), hide_.get(), 1);
+    particles(mask_.get(), hold_.hide.get(), 1);
     if (lights) { cb->setGraphicsPipeline(lay_.get()); cb->setShaderResources(laySrb_.get()); cb->draw(3); }
     if (lights && look.world > 0.002f && (look.shape == 28 || look.shape == 31 || look.shape == 33)) { cb->setGraphicsPipeline(pane_.get()); cb->setShaderResources(paneSrb_.get()); cb->draw(3); }
-    particles(draw_.get(), dots_.get(), 0);
+    if (sandy) { cb->setGraphicsPipeline(sandP_.get()); cb->setShaderResources(sandSrb_.get()); cb->draw(3); }
+    particles(draw_.get(), hold_.dots.get(), 0);
     cb->endPass();
 
     for (int i = 0; i < 5; ++i) {
@@ -574,7 +720,9 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     cb->endPass();
 
     QRhiResourceUpdateBatch* fu = nullptr;
-    if (egg && look.film > 0.001f) film_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
+    if (bird && look.film > 0.001f) phoenix_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
+    else if (whirl && look.film > 0.001f) goBack_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
+    else if (egg && look.film > 0.001f) film_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
     else if (filmOk_) film_.bake(cb, fu); // its clouds, a little at a time from the start, so they are there when the song is (about 3 s)
     if (fu) cb->resourceUpdate(fu);
     cb->beginPass(target, Qt::black, {1.f, 0});
@@ -582,7 +730,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     cb->setGraphicsPipeline(final_.get());
     cb->setShaderResources(finalSrb_.get());
     cb->draw(3);
-    if (egg && look.film > 0.001f) film_.draw(cb);
+    if (egg && look.film > 0.001f) { if (bird) phoenix_.draw(cb); else if (whirl) goBack_.draw(cb); else film_.draw(cb); }
     if (over) over->draw(cb);
     cb->endPass();
 }

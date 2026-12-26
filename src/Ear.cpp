@@ -85,7 +85,7 @@ std::vector<Sounding> soundingPrograms(bool musicOnly)
         v->GetMasterVolume(&s.volume);
         std::wstring low = s.name;
         for (wchar_t& ch : low) ch = towlower(ch);
-        const bool music = playerOfExe(low) || (low == L"msedgewebview2.exe" && ofAmPlayer(pid)) || (!test.empty() && low == test); // ATOM_EAR: one more program, for tests
+        const bool music = !test.empty() ? low == test : playerOfExe(low) || (low == L"msedgewebview2.exe" && ofAmPlayer(pid)); // ATOM_EAR: only this program, for tests (the user may be listening to something)
         if (music || !musicOnly) out.push_back(s);
     }
     return out;
@@ -116,6 +116,20 @@ int Ear::lows(float* out, int n, double* lastAt, int band)
     for (int k = 0; k < n; ++k) out[k] = ring[(ringHead_ - n + k + kRing) % kRing];
     *lastAt = ringAt_;
     return n;
+}
+
+int Ear::heard(Heard& out, int n)
+{
+    std::scoped_lock hold(lock_);
+    n = std::min({n, Heard::kMost, (fineN_ - 3) / 4});
+    out.n = std::max(0, n);
+    out.at = fineAt_;
+    for (int p = 0; p < 4 && n > 0; ++p) for (int c = 0; c < 3; ++c) for (int k = 0; k < n; ++k) {
+        float sum = 0;
+        for (int q = 0; q < 4; ++q) sum += fine_[c][(fineHead_ - p - 4 * (n - k) + q + 2 * kFine) % kFine];
+        out.v[p][c][k] = std::sqrt(sum / 4);
+    }
+    return out.n;
 }
 
 Features Ear::take()
@@ -217,10 +231,20 @@ void Ear::feed(const float* mono, int frames, double start)
         h1_ += aH * (x - h1_);
         const float mid = m2_ - l2_, high = x - h1_;
         sL_ += l2_ * l2_; sM_ += mid * mid; sH_ += high * high; sA_ += x * x;
-        if (++filled_ >= kRate / 100) {
+        ++filled_;
+        if (filled_ % (kRate / 400) == 0) {
+            std::scoped_lock hold(lock_);
+            const float n = kRate / 400.f;
+            fine_[0][fineHead_] = (sL_ - qL_) / n; fine_[1][fineHead_] = (sM_ - qM_) / n; fine_[2][fineHead_] = (sH_ - qH_) / n;
+            qL_ = sL_; qM_ = sM_; qH_ = sH_;
+            fineHead_ = (fineHead_ + 1) % kFine;
+            fineN_ = std::min(fineN_ + 1, kFine);
+            fineAt_ = start + double(i + 1) / kRate;
+        }
+        if (filled_ >= kRate / 100) {
             const float n = float(filled_);
             hop(std::sqrt(sL_ / n), std::sqrt(sM_ / n), std::sqrt(sH_ / n), std::sqrt(sA_ / n), start + double(i + 1) / kRate);
-            sL_ = sM_ = sH_ = sA_ = 0;
+            sL_ = sM_ = sH_ = sA_ = qL_ = qM_ = qH_ = 0;
             filled_ = 0;
         }
     }

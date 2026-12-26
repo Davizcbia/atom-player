@@ -60,6 +60,8 @@ struct Look {
     float film = 0;      // the easter egg's film part (Film.h) over everything: 0 not at all .. 1 alone
     double filmAt = 0;   // which second of the recording it shows
     float filmFade = 1;  // 0: dark
+    bool phoenix = false; // the second easter egg (Phoenix.h) instead of the first one's film
+    bool goBack = false;  // the third (GoBack.h)
     float egg[12] = {}; // the easter egg (shape 33): where in the show (seconds of the recording), and its beats; see Conductor::running
     // Light that is no particles (Stage draws it into a small picture behind everything, light.frag).
     double beatAt = 0;  // the beat clock: a whole number at every beat, on its way to the next in between
@@ -81,6 +83,9 @@ struct Look {
 
 enum class Scene { Form, Drift, Shatter, Arch, Sand, Threads, Bowl, Strings, Rings, Dome, Fountain, Confetti, Plumes, Mark, Stars, Beams, Nebula, Speakers, Orbs, Eye, Land, Lamps, Screens, Warp, Halo, Hole, Galaxy, Burst, Aurora, Feathers, Rope, Nodes, Current, Shell, Field, Arcs };
 constexpr int kScenes = 36;
+// Put away for now, not good enough yet: never comes, stands in no list and has no key. --scene still shows it.
+constexpr bool shelved(Scene s) { return s == Scene::Feathers; }
+constexpr int kShown = kScenes - 1; // those that are not
 const char* sceneName(Scene s);
 enum class Order { Music, Random, Row }; // which place comes next: by the kind of music, any, one after the other as they stand in Scene
 
@@ -111,13 +116,14 @@ public:
     bool eggKnows() const { return egg_ && songWall_ > 0; }   // the player tells where the song is
     double eggSongAt(double wall) const;                      // where, by the player alone (without eggNudge), at that moment
     void eggNudge(double ahead, double sure);                 // what the sound says: the song is this much further than the player says
-    double eggOffset() const { return corr_; }
-    // For a player that does not say where it is: the sound said it (Film::locate); then kept by the sound alone.
-    void eggFound(double at, double wall) { songAt_ = at; songWall_ = wall; songPlaying_ = true; bySound_ = true; corr_ = 0; nudges_ = 0; aheads_.clear(); }
-    bool eggBySound() const { return bySound_; }
-    void eggForget() { songWall_ = -1; bySound_ = false; } // moved, it seems: found again
+    double eggClock() const { return wasAt_; } // the song's second the picture is at
+    double eggOffset() const { return far_ + corr_; }
+    double eggFar() const { return far_; }     // the coarse part of it: the player is wrong by seconds
+    double eggToldAt() const { return toldAt_; } // when the player last said the song was moved
+    // The sound says the song is at `at` at the moment `wall` (Follow): it was put forward or back, or the player does not say where it is, or says it wrongly.
+    void eggMoved(double at, double wall);
     double eggHeard() const { return heard_; }
-    // Which song it is: 0 I'll Come Runnin', 1 Good Things Fall Apart vs. Sad Songs, 2 Good Things Fall Apart (Live Edit). Before egg(true).
+    // Which song it is: 0 I'll Come Runnin', 1 Good Things Fall Apart vs. Sad Songs, 2 Good Things Fall Apart (Live Edit), 3 Go Back. Before egg(true).
     void eggSong(int which) { if (which != eggWhich_ && egg_) egg(false); eggWhich_ = which; }
     int eggSong() const { return eggWhich_; }
     void eggTest(double from) { egg(true, -1); eggFixed_ = true; show_ = from; } // pictures: the show's own clock from there, nothing heard moves it
@@ -147,7 +153,7 @@ private:
     int eggDrops_ = 0, pulseN_ = 0, flickN_ = 0;
     double eggPulse_ = 9, sweepAge_ = 99, flickAge_ = 9;
     float eggBass_ = 0;
-    double songAt_ = 0, songWall_ = -1, songLength_ = 0, corr_ = 0; // the player's last word; what the sound has said on top
+    double songAt_ = 0, songWall_ = -1, songLength_ = 0, corr_ = 0, far_ = 0, toldAt_ = -1, leapAge_ = 9, wasAt_ = -1; // the player's last word; what the sound has said on top
     bool songPlaying_ = true;
     float aspect_ = 16.f / 9;
     bool bySound_ = false;
@@ -175,7 +181,7 @@ private:
     int drops_ = 0;
     Wall wall_;
     Scene heavyOne() const;
-    bool may(Scene s) const { return !off_[int(s)] && (s != Scene::Mark || logo_); }
+    bool may(Scene s) const { return !off_[int(s)] && !shelved(s) && (s != Scene::Mark || logo_); }
     bool anyPlace() const; // is there one left that may come
     Scene quietOne(bool drift) const; // the cover itself, whole or a little loose, whichever may come
     bool off_[kScenes] = {};

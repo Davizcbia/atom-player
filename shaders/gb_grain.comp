@@ -1,0 +1,96 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// One grain after another: where it hangs in the sky, how far the hole has drawn it in, and its light added to the picture.
+layout(local_size_x = 256) in;
+#include "gb.glsl"
+layout(std430, binding = 3) buffer Sum { uint n[]; } sum; // red, green, blue
+layout(binding = 4) uniform sampler3D web; // where the grains have gathered: how far each place is drawn, and how dense it is there
+layout(binding = 5) uniform sampler2D deep;
+layout(binding = 6) uniform sampler2D table; // row 2: over how much of the sky is gone (0 .. 128): how far down a grain has come since the first fell
+const vec3 LO = vec3(-11., -7., -12.), HI = vec3(11., 8., 2.2);
+const float SIDE = 15., C = .36;
+float solve(float L) // w + e^w = L
+{
+    float w = L > 1. ? log(L) : L - exp(min(L, 1.)) * .55; for (int i = 0; i < 4; i++) { float e = exp(w); w -= (w + e - L) / (1. + e); } return w;
+}
+vec3 drawn(vec3 p, float own, float slow, float s, float down, out float in1) // after so much of the sky is gone. What is far is drawn faster, so that nothing is left behind.
+{
+    float r2 = dot(p.xz, p.xz) + 1e-4; in1 = 0.; if (s <= 0.) return p; float far = max(1., sqrt(r2) / 5.) * mix(1.22, .85, smoothstep(-.5, 4.5, p.y)); s *= far; // what is low goes first
+    float l0 = log(r2 / (C * C)), w = solve(r2 / (C * C) + l0 - s / (C * C)), g = max(l0 - w, 0.), r = C * exp(.5 * max(w, -30.)); in1 = g;
+    float x = clamp(r2 / far / 128., 0., 1.) * 511.; int i = min(int(x), 510); x = down - mix(texelFetch(table, ivec2(i, 2), 0).x, texelFetch(table, ivec2(i + 1, 2), 0).x, x - float(i)); // since it came to the column
+    float bow = 1. - r / sqrt(r2), over = 1.9 * bow * bow * (3. - 2. * bow) * clamp(1. - p.y / 5., 0., 1.); // and on its way it rises, to come in from above
+    float y = p.y + over - slow * .5 * (x + sqrt(x * x + .03) - .1732 * exp(-x * x * 4.)) * smoothstep(0., 1., g), R = u.hole.z + u.hole.w * pow(max(y - u.hole.x, 0.), 1.25); r = sqrt(r * r + R * R * own * smoothstep(0., 2.5, g));
+    float a = u.sink.w * min(g, 6.) + (fract(own * 57.31) - .5) * 6.2831853 * smoothstep(0., 1.3, x), c = cos(a), sn = sin(a); vec2 d = p.xz / sqrt(r2); d = vec2(d.x * c + d.y * sn, -d.x * sn + d.y * c); return vec3(d.x * r, y, d.y * r);
+}
+void fine(vec2 q, vec3 I, float chance) // a grain no larger than a picture's point: shared among the four it lies on
+{
+    int W = int(u.pic.z), H = int(u.pic.w); vec2 p = q - .5; ivec2 c = ivec2(floor(p)); vec2 f = p - vec2(c); vec3 k = I * 2048. * 1.35;
+    for (int j = 0; j < 4; j++) { ivec2 a = c + ivec2(j & 1, j >> 1); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue; float g = ((j & 1) == 1 ? f.x : 1. - f.x) * ((j >> 1) == 1 ? f.y : 1. - f.y); uvec3 v = uvec3(k * g + chance); if (v.x + v.y + v.z == 0u) continue; uint at = uint(a.y * W + a.x) * 3u; atomicAdd(sum.n[at], v.x); atomicAdd(sum.n[at + 1u], v.y); atomicAdd(sum.n[at + 2u], v.z); }
+}
+void put(vec2 q, float R, vec3 I, float chance)
+{
+    int W = int(u.pic.z), H = int(u.pic.w), r = min(int(ceil(R * 1.55)), 36); ivec2 c = ivec2(floor(q)); vec3 k = I * 2048.; float most = max(k.x, max(k.y, k.z));
+    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+        ivec2 a = c + ivec2(x, y); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue;
+        vec2 d = vec2(a) + .5 - q; float g = exp(-dot(d, d) / (R * R)) - .035; if (g * most < .35) continue; uint at = uint(a.y * W + a.x) * 3u; uvec3 v = uvec3(k * g + chance);
+        atomicAdd(sum.n[at], v.x); atomicAdd(sum.n[at + 1u], v.y); atomicAdd(sum.n[at + 2u], v.z);
+    }
+}
+void line(vec2 a, vec2 b, float R, vec3 I, float chance) // a bright star's way since the shutter opened, drawn in one go
+{
+    int W = int(u.pic.z), H = int(u.pic.w); vec2 d = b - a; bool up = abs(d.y) > abs(d.x); if (up) { a = a.yx; b = b.yx; d = d.yx; } if (d.x < 0.) { vec2 t = a; a = b; b = t; d = -d; }
+    float r = R * 1.6, L = max(dot(d, d), 1e-4), tilt = d.y / max(d.x, 1e-3), wide = r * sqrt(1. + tilt * tilt); int i0 = int(floor(a.x - r)), i1 = min(int(ceil(b.x + r)), i0 + 260), w = min(int(ceil(wide)), 14); vec3 k = I * 2048.;
+    for (int i = i0; i <= i1; i++) { float x = float(i) + .5, y0 = a.y + tilt * (clamp(x, a.x, b.x) - a.x); int m = int(floor(y0));
+        for (int j = m - w; j <= m + w; j++) { ivec2 q = up ? ivec2(j, i) : ivec2(i, j); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) continue;
+            vec2 p = vec2(x, float(j) + .5) - a; p -= d * clamp(dot(p, d) / L, 0., 1.); float g = exp(-dot(p, p) / (R * R)) - .075; if (g <= 0.) continue; uvec3 v = uvec3(k * g + chance); uint at = uint(q.y * W + q.x) * 3u;
+            atomicAdd(sum.n[at], v.x); atomicAdd(sum.n[at + 1u], v.y); atomicAdd(sum.n[at + 2u], v.z); } }
+}
+void hair(vec2 a, vec2 b, vec3 I, float chance) // the same for a fine grain: two points beside each other for every step along it
+{
+    int W = int(u.pic.z), H = int(u.pic.w); vec2 d = b - a; bool up = abs(d.y) > abs(d.x); if (up) { a = a.yx; b = b.yx; d = d.yx; } if (d.x < 0.) { vec2 t = a; a = b; b = t; d = -d; }
+    int i0 = int(floor(a.x)), i1 = min(int(floor(b.x)), i0 + 260); float tilt = d.y / max(d.x, 1e-3); vec3 k = I * 2048. * 1.35;
+    for (int i = i0; i <= i1; i++) { float y = a.y + tilt * (float(i) + .5 - a.x) - .5; int m = int(floor(y)); float f = y - float(m);
+        for (int j = 0; j < 2; j++) { ivec2 q = up ? ivec2(m + j, i) : ivec2(i, m + j); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) continue; uvec3 v = uvec3(k * (j == 1 ? f : 1. - f) + chance); if (v.x == 0u) continue; uint at = uint(q.y * W + q.x) * 3u;
+            atomicAdd(sum.n[at], v.x); if (v.y > 0u) atomicAdd(sum.n[at + 1u], v.y); if (v.z > 0u) atomicAdd(sum.n[at + 2u], v.z); } }
+}
+bool onto(vec3 p, mat4 vp, out vec3 q) { vec4 c = vp * vec4(p, 1.); q = vec3((c.x / c.w * .5 + .5) * u.pic.z, (.5 - c.y / c.w * .5) * u.pic.w, c.w); return c.w > .12; }
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.clock.w) return;
+    vec4 h = rnd(i, 3u), g = rnd(i, 77u); vec3 q0 = i < 56u ? vec3(mix(-8.5, 8.5, h.x), mix(.6, 6., h.y), mix(-11., -4.5, h.z)) : mix(LO, HI, h.xyz); /* the first few are the golden knots that shine */ vec4 w = textureLod(web, (q0 + vec3(.64, .23, 1.) * u.calm.z) / SIDE, 0.); float ring = 0.; vec3 home = q0 + w.xyz * .80 + textureLod(web, q0 / 4.1 + .37, 0.).xyz * .16; float dense = clamp(w.w, 0., 1.);
+    { vec3 e = (q0 - vec3(0., .5, -4.9)) / vec3(12.6, 8.6, 8.4); float l = dot(e, e); if (l > 1.) return; } // a round sky, not a box
+    float room = u.last.z * smoothstep(3.0, 2.4, length(home.xz)) * smoothstep(-5.6, -5., home.y) * smoothstep(2.0, 1.5, home.y) * smoothstep(-2.2, -1.7, home.z); if (room >= 1.) return; // nothing hangs between us and the slab
+    if (u.beat.z + u.beat.w > 0. || u.calm.x != 1.) { // the drums before the slab comes: rings that run outward through the dust, from the middle of what we see
+        vec3 M = vec3(0., .4, -5.), v = home - M; float R = length(v) + 1e-3, w0 = R - 1.5 - 23. * u.beat.x, w1 = R - 1.5 - 23. * u.beat.y; float a = u.beat.z * smoothstep(0., .085, u.beat.x) * exp(-w0 * w0 / 1.7 - 1.3 * u.beat.x) + u.beat.w * exp(-w1 * w1 / 1.7 - 1.3 * u.beat.y);
+        float soft = smoothstep(0., .085, u.beat.x), now = u.beat.z * (exp(-6. * u.beat.x) * soft) + u.beat.w * exp(-6. * u.beat.y); home = M + v * (u.calm.x + .055 * a + .016 * now) + v / R * .09 * a; ring = a + .34 * now; }
+    vec3 S = vec3(0., u.hole.x + .25, 0.); vec3 dir = normalize(home - S); float ray = textureLod(web, dir * .9 + .13, 0.).x + .8 * textureLod(web, dir * 2.7 + .4, 0.).y, fast = exp2(-.20 * ray); /* in jagged rays */ float in1, in0; vec3 p = drawn(S + (home - S) * pow(u.burst.x, fast), h.w, .26 + .95 * g.w, u.sink.x, u.sink.z, in1), b = drawn(S + (home - S) * pow(u.burst.y, fast), h.w, .26 + .95 * g.w, u.sink.y, u.glow.z, in0);
+    if (u.last.x > 0.) { // at the end they come down like snow, one a little after the other
+        float w0 = 1.1 * g.x + .10 * max(0., 6. + home.y), top = 2.2 + 1.5 * g.w, T1 = max(u.last.x - w0, 0.), T0 = max(u.last.y - w0, 0.); vec2 way = vec2(sin(1.3 * T1 + 6.3 * h.x), cos(1.1 * T1 + 6.3 * h.z)) * .10 * smoothstep(0., 1.5, T1);
+        p += vec3(way.x, -top * (T1 - 1.2 * (1. - exp(-T1 / 1.2))), way.y); b += vec3(way.x, -top * (T0 - 1.2 * (1. - exp(-T0 / 1.2))), way.y);
+    }
+    float gone = home.y < u.hole.x + .05 ? 1. - smoothstep(.0, .9, in1) : mix(1., smoothstep(u.hole.x - .06, u.hole.x + .10, p.y), smoothstep(0., .6, in1)); if (gone <= 0.) return;
+    // Where they all crowd together (in the column, and just after they fly out) a part of them is enough, each brighter: which ones stay is settled, the others fade.
+    { float part = min(mix(1., mix(.26, 1., smoothstep(59., 66., u.clock.x)), smoothstep(.2, 2.4, in1)), mix(.10, 1., smoothstep(.30, .97, u.burst.x))), own = fract(float(i) * .7548777); float bright = pow(part, .9); part = min(part, mix(1., u.more.y, smoothstep(.2, 2.4, in1))); if (part <= 0.) return; float edge = .08 * part, stay = i < 56u ? 1. : smoothstep(own - edge, own, part); if (stay <= 0.) return; if (i >= 56u) gone *= stay / bright; }
+    gone *= 1. - room;
+    bool lamp = i < 56u;
+    vec3 q, qb; if (!onto(p, u.vp, q) || !onto(b, u.vp0, qb)) return; if (q.x < -30. || q.y < -30. || q.x > u.pic.z + 30. || q.y > u.pic.w + 30.) return;
+    float Z = q.z, px = u.pic.w / 1080.; vec2 s = q.xy - qb.xy; float len = length(s); s *= min(1., 160. * px / max(len, 1e-3)); len = min(len, 160. * px);
+    // its colour: cool dust, salmon where it lies thick, a few white and golden stars
+    float thick = smoothstep(.44, .92, dense + .16 * (g.x - .5)); float warm = smoothstep(-.7, .9, sin(q0.x * .42 + .8 + 1.1 * w.y) + .35 * w.z); vec3 col = mix(mix(vec3(.40, .47, .68), vec3(.66, .44, .39), warm), vec3(1., .54 + .06 * warm, .42), thick); float hot = smoothstep(.2, 3., in1) * u.more.z; col = mix(col, vec3(1., .52, .43), min(hot, 1.) * .85);
+    float I = .030 * (.35 + 1.3 * g.y * g.y) * (.17 + 3.1 * dense * dense * dense) * 26. / (3. + Z * Z), R = max(.62, .85 * px); 
+    float flown = clamp((u.skew.w - .4) / .6, 0., 1.); if (g.z < .008 * (1. - .5 * flown)) { I *= 9. + 26. * g.w * g.w; R = (1.0 + 1.5 * g.w * g.w) * (1. + 1.2 * flown) * max(px, .62); col = mix(vec3(1., .93, .90), vec3(1., .74, .50), step(.72, g.y)); }
+    if (lamp) { I = .016 * (.35 + g.w) * 26. / (3. + Z * Z) * 7.; R = (8. + 5. * g.y + 9. * smoothstep(.62, .72, g.x)) * px * mix(1., .6, flown); col = vec3(1., .57, .29); }
+    if (Z < 1.4 && fract(g.x * 37.3) > mix(.10, .03, u.skew.w)) { I *= smoothstep(.7, 1.4, Z); if (I <= 0.) return; } // close by only a few are drawn, as soft discs
+    else if (Z < 1.4) { float o = min((1.4 / Z - 1.) * 5. * px, 9. * px); I *= R * R / ((R + o) * (R + o)) + .06; R += o; } // close by: out of focus
+    I *= 1. + 2.1 * ring;
+    I *= gone * u.burst.z * (1. + 1.6 * hot) * mix(u.glow.w, u.glow.y, smoothstep(.3, 2.6, in1)); if (I < .0006) return; I *= max(.62, px) * max(.62, px) / (R * R) * mix(1., min(R * R, 6.), .55); if (lamp) I = .30 * (.45 + g.w) * gone * smoothstep(1.5, 4., Z) * u.burst.z / 9.;
+    if (R < .95) { float keep = min(1., 2.6 * px / max(len, 1e-3)); keep = max(keep, .018); if (fract(h.w * 91.7 + g.w) > keep) return; I /= pow(keep, .85); } // the longer their lines, the fewer are drawn, each brighter
+    if (lamp) { vec2 m = q.xy / u.pic.zw; if (textureLod(deep, clamp(m, 0., 1.), 0.).r < Z) return; float big = smoothstep(.62, .72, g.x); put(q.xy, R, col * I * (1.1 + .5 * big), g.y); put(q.xy, (1.7 + .16 * R / px) * px, vec3(1., .80, .56) * I * (2.2 + 4. * big), g.y); return; } // a golden knot: a white-gold heart in a wide soft glow
+    int n = lamp ? 1 : clamp(int(len / (R < .95 ? 1.15 : 1.75 * R)) + 1, 1, R < .95 ? 140 : 30); I *= mix(1. / float(n), 1. / sqrt(float(n)), .30); float chance = g.y;
+    if (R < .95 && n > 12) { vec2 m = q.xy / u.pic.zw; if (textureLod(deep, clamp(m, 0., 1.), 0.).r >= Z) hair(q.xy - s, q.xy, col * I, chance); return; }
+    if (R >= .95 && n > 2 && !lamp) { vec2 m = q.xy / u.pic.zw; if (textureLod(deep, clamp(m, 0., 1.), 0.).r >= Z) line(q.xy - s, q.xy, R, col * I, chance); return; }
+    for (int k = 0; k < n; k++) {
+        vec2 a = q.xy - s * ((float(k) + .5) / float(n) - .5) ; vec2 t = a / u.pic.zw; if (any(lessThan(t, vec2(0.))) || any(greaterThan(t, vec2(1.)))) continue;
+        if (textureLod(deep, t, 0.).r < Z) continue; if (R < .95) fine(a, col * I, fract(chance + .618 * float(k))); else put(a, R, col * I, fract(chance + .618 * float(k)));
+    }
+}

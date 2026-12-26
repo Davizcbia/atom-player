@@ -1,0 +1,26 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The way every long feather and the tail's fan went during the last seconds, in the air's own axes (em.glsl).
+layout(local_size_x = 128) in;
+#include "ph_pose.glsl"
+#include "em.glsl"
+layout(std430, binding = 3) buffer Way { vec4 w[]; } way;
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x); if (i >= TM * 3 * TS * TV) return;
+    int v = i % TV, s = (i / TV) % TS, side = (i / (TV * TS)) % 3, j = i / (TV * TS * 3); float t = (round(e.when.x * 60.) - float(j)) / 60.;
+    Pose P = poseAt(t); vec3 p;
+    if (side < 2) {
+        ivec2 slot=ivec2(4*(side*TS+s),textureSize(pose,0).y-1);
+        vec4 A=texelFetch(pose,slot,0), B=texelFetch(pose,slot+ivec2(1,0),0);
+        vec4 C=texelFetch(pose,slot+ivec2(2,0),0);
+        float seed=texelFetch(pose,slot+ivec2(3,0),0).x;
+        vec3 root,dir,up,inward;
+        float curl,flex,l=kV[v];
+        primaryPose(P,A,B,C,seed,t,l,root,dir,up,inward,curl,flex);
+        up=normalize(up-dir*dot(up,dir));
+        p=onFeather(root,dir,up,inward,B.w,l,curl,flex)+up*(.12*C.w-.03*B.w*l*l);
+    }
+    else { float a = (float(s) / float(TS - 1) * 2. - 1.) * .95, L = .215 * (1. - .30 * a * a) * (1. + P.r.z); vec3 d1 = vec3(0), d2 = vec3(0); p = vec3(sin(a) * L * kV[v], .012, -.452 - cos(a) * L * kV[v]); tailPoseAt(t, P, p, d1, d2); }
+    way.w[i] = vec4(turn(P.q, p) + P.p + P.d, P.w.z);
+}
