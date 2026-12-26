@@ -858,9 +858,10 @@ private:
         card_ = {DWORD(native->adapterLuidLow), LONG(native->adapterLuidHigh)};
         chain_ = std::make_unique<Chain>(rhi_.get(), hwnd);
         if (!show_.stage.init(rhi_.get(), chain_->pass(), show_.options.count)) { say(show_.stage.error); setTitle("Atom Player: " + show_.stage.error); return; }
-        if (!show_.stage.useFilm(filmFile(), false)) say("easter egg film: " + show_.stage.error);
-        if (!show_.stage.usePhoenix(phoenixFolder(), false)) say("easter egg phoenix: " + show_.stage.error);
-        if (!show_.stage.useGoBack(goBackFolder(), false)) say("easter egg go back: " + show_.stage.error);
+        // Without an easter egg's files there is only that egg missing, not the picture.
+        if (!show_.stage.useFilm(filmFile(), false)) { say("easter egg film: " + show_.stage.error); show_.stage.error.clear(); }
+        if (!show_.stage.usePhoenix(phoenixFolder(), false)) { say("easter egg phoenix: " + show_.stage.error); show_.stage.error.clear(); }
+        if (!show_.stage.useGoBack(goBackFolder(), false)) { say("easter egg go back: " + show_.stage.error); show_.stage.error.clear(); }
         show_.live = !qEnvironmentVariableIsSet("ATOM_FIXED"); // tests: just the particles of --count
         show_.want = show_.stage.count();
         show_.battery_ = onBattery();
@@ -1401,9 +1402,9 @@ int shoot(const Options& o)
     show->options = o;
     if (!o.screens.isEmpty()) { show->display = pretendDisplay(o.screens.first()); say("screen: " + show->display.note()); }
     if (!show->stage.init(rhi.get(), pass.get(), o.count)) { say(show->stage.error); return 3; }
-    if (!show->stage.useFilm(filmFile(), true)) say("easter egg film: " + show->stage.error);
-    if (!show->stage.usePhoenix(phoenixFolder(), true)) say("easter egg phoenix: " + show->stage.error);
-    if (!show->stage.useGoBack(goBackFolder(), true)) say("easter egg go back: " + show->stage.error);
+    if (!show->stage.useFilm(filmFile(), true)) { say("easter egg film: " + show->stage.error); show->stage.error.clear(); }
+    if (!show->stage.usePhoenix(phoenixFolder(), true)) { say("easter egg phoenix: " + show->stage.error); show->stage.error.clear(); }
+    if (!show->stage.useGoBack(goBackFolder(), true)) { say("easter egg go back: " + show->stage.error); show->stage.error.clear(); }
     show->stage.resize(o.size);
     show->conductor.setAspect(float(o.size.width()) / std::max(1, o.size.height()));
     if (!show->stage.error.isEmpty()) { say(show->stage.error); return 3; }
