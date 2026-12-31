@@ -4,6 +4,7 @@
 #include "SongSound.h"
 #include <QString>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -35,6 +36,7 @@ private:
 
     std::thread thread_;
     std::atomic<bool> quit_{false};
+    std::map<unsigned long, unsigned long long> mute_; // programs that keep a sound open and give none, and since when that is known (ms)
     std::mutex lock_;
     Features now_;
     QString state_ = QStringLiteral("off");
@@ -56,5 +58,5 @@ private:
 };
 
 // The audio sessions of the music programs on the default output.
-struct Sounding { unsigned long pid; std::wstring name; bool active; float volume; };
+struct Sounding { unsigned long pid; std::wstring name; bool active; float volume; float peak; }; // peak: how loud just now
 std::vector<Sounding> soundingPrograms(bool musicOnly);

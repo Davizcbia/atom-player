@@ -8,11 +8,10 @@
 #include <cmath>
 
 namespace {
-// In the order of Scene; the keys are those of Window::keyPressEvent.
+// In the order of Scene.
 const char* const kNames[kScenes] = {"封面成形", "封面漂浮", "爆裂", "拱门", "沙化", "细丝", "碗", "垂线", "圆环", "穹顶", "喷泉", "纸屑", "烟柱", "歌手 logo", "星流", "光球", "云团", "音箱",
-    "光球尘雾", "旋涡之眼", "旷野", "舞台灯", "封面屏幕墙", "光速", "光环隧道", "黑洞", "双星系", "烟花球", "极光", "光环和羽毛", "光绳", "连线光球", "电流网", "粒子球", "流线场", "断弧"};
-const char kKeys[] = "123456789QWERTYUIOPASDGHJKLZXCVBN,./";
-static_assert(sizeof kKeys - 1 == kScenes);
+    "光球尘雾", "旋涡之眼", "旷野", "舞台灯", "封面屏幕墙", "光速", "光环隧道", "黑洞", "双星系", "烟花球", "极光", "光环和羽毛", "光绳", "连线光球", "电流网", "粒子球", "流线场", "断弧",
+    "石门", "天窗长廊", "立像柱廊", "名字闪电", "石柱", "光茧和光门", "光门", "陨石谷", "丝网星云", "灯廊", "星球", "霓虹柱廊", "线描教堂", "火", "圆门"};
 struct Set { const char* name; Choices::Perf perf; };
 const Set kSets[3] = {{"省电", {1, 600, 0, 60, 600, 75, 0}}, {"均衡", {1, 600, 0, 120, 1200, 100, 0}}, {"最好", {1, 600, 0, 0, 2400, 100, 0}}};
 const int kFps[4] = {60, 120, 240, 0}, kSharp[5] = {50, 75, 100, 125, 150}, kSmooth[5] = {0, 1, 2, 4, 8};
@@ -368,12 +367,9 @@ void Panel::paint()
             const bool inside = list.contains(mouse);
             const QRectF knob(right - 44, r.center().y() - 12, 42, 24), name(r.left(), r.top(), knob.left() - 8 - r.left(), kRow);
             if (inside && hot(r)) slab(r.adjusted(0, 2, 0, -2), 11, QColor(255, 255, 255, 15));
-            const bool now = k == now_;
+            const bool now = k == int(goesWith(Scene(now_)));
             if (now) { p.setPen(Qt::NoPen); p.setBrush(green); p.drawEllipse(QPointF(left + 3, r.center().y()), 3.2, 3.2); }
-            say(QRectF(left + 14, r.top(), 150, kRow), Qt::AlignVCenter, text(kNames[k]), font(14, now ? QFont::DemiBold : QFont::Normal), choices.on[k] || now ? strong : weak);
-            const QRectF key(knob.left() - 34, r.center().y() - 10, 20, 20);
-            slab(key, 5, QColor(255, 255, 255, 18));
-            say(key, Qt::AlignCenter, QString(QLatin1Char(kKeys[k])), font(11), weak);
+            say(QRectF(left + 14, r.top(), knob.left() - 22 - left, kRow), Qt::AlignVCenter, text(kNames[k]), font(14, now ? QFont::DemiBold : QFont::Normal), choices.on[k] || now ? strong : weak);
             const double v = knob_[k];
             slab(knob, 12, QColor(int(120 + (52 - 120) * v), int(124 + (188 - 124) * v), int(132 + (90 - 132) * v), int(90 + 165 * v)));
             p.setBrush(QColor(236, 238, 240));

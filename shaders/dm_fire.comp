@@ -1,0 +1,37 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The fire: flames of grains behind the artist's mark, which stands black before them on glowing rubble. (In the show it was behind Wooli's mammoths.) The body of the fire is a soft picture
+// (dm_solid.frag, kind 50); the grains are its tongues and sparks.
+// fx 0: how high, how bright, its clock, thrown outwards | 1: sparks, the rubble, the mark's edges, how fast sparks fly | 2: flames before the mark, the slow clock, -, -
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+const float G0 = -4.2;
+bool own() { return u.tone[0].z > .35 || u.tone[0].y > .35; }
+vec3 burn(float T) // how hot: 0 out, 1 white
+{
+    vec3 r = own() ? u.tone[0].rgb * .9 : vec3(1., .035, .004), o = own() ? mix(u.tone[0].rgb, u.tone[1].rgb, .6) * 1.1 : vec3(1.1, .24, .012), y = own() ? u.tone[2].rgb * 1.2 : vec3(1.2, .70, .16), wh = vec3(1.25, 1.12, .92);
+    vec3 c = mix(r * .5, r, smoothstep(0., .25, T)); c = mix(c, o, smoothstep(.2, .5, T)); c = mix(c, y, smoothstep(.45, .75, T)); return mix(c, wh, smoothstep(.72, 1., T));
+}
+float tall(float x, float t) { return .55 + .32 * bump(vec3(x * .055, t * .035, .3)) + .22 * bump(vec3(x * .13, t * .08, .7)) + .35 * exp(-x * x / 30.); } // how high the fire stands there
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
+{
+    vec4 a = u.fx[w], b = u.fx[w + 1], c = u.fx[w + 2]; float t = a.z; p = k.p; R = .02; col = vec3(0); uint q = k.kind;
+    if (q == 0u) { float S = u.tone[2].w; p = vec3(k.p.x * S, u.tone[3].w + k.p.y * S, -15.9); if (h.y > .7) return false; float lick = .5 + .5 * bump(vec3(p.x * .10, p.y * .08 - t * .16, .2)); col = burn(.35 + .6 * lick) * b.z * k.tone * (.15 + 1.1 * lick * lick); R = .0165; p += normalize(vec3(p.xy, 3.)) * a.w * h.w * 3.; return true; }
+    if (q == 4u) return false;
+    if (q == 24u || q == 25u) { // flames; 25: those before the mark, low ones
+        if (q == 25u && c.x < .003) return false; float speed = .30 + .28 * h.y, s = fract(h.x + t * speed), x0 = k.p.x, high = tall(x0, t) * smoothstep(12.5, 4., abs(k.p.x)) * (q == 24u ? 9.5 : 3.2 * c.x) * (.45 + .75 * a.x) * (.55 + .75 * h.z); vec3 r = vec3(x0, G0 - .2 + high * pow(s, .85), k.p.z);
+        float up = clamp((r.y - G0) / 9., 0., 1.5); vec3 at = vec3(r.x * .052, r.y * .040 - t * .115, r.z * .05); vec3 g1 = textureLod(fa, at, 0.).xyz, g2 = textureLod(fb, vec3(r.x * .13, r.y * .10 - t * .30, .4), 0.).xyz; r.x += (g1.x * 1.25 + g2.x * .55) * (.15 + 1.3 * up); r.y += (g1.y * .7 + g2.y * .35) * up; r.x *= 1. - .16 * up; r += (h.yzw - .5) * vec3(.22, .30, .4) * (1. + up);
+        float lit = smoothstep(-1.1, .9, bump(at) + .6 * bump(vec3(r.x * .13, r.y * .10 - t * .30, .4))); float T = clamp(.80 - .75 * s - .30 * up + .30 * (lit - .5) + .15 * (h.w - .5), 0., 1.); p = r; p += normalize(vec3(r.xy + vec2(0, 2.), 5.)) * a.w * (.5 + 5. * h.w);
+        col = burn(T) * a.y * lit * (.05 + .55 * h.w * h.w) * smoothstep(0., .06, s) * pow(1. - s, .7) * smoothstep(10., 5., abs(x0)); R = (.95 + 1.1 * h.y * h.y) * (1.1 - .5 * s) * -p.z / F; return true; }
+    if (q == 13u) { // sparks
+        float s = fract(h.x + t * .10 * (.5 + h.y) * b.w); vec4 g = rnd(i, 8u); vec3 r = vec3((g.x - .5) * 15., G0 + .3 + 13. * s * (.6 + .6 * g.y), -19. + 13. * g.z); r += stir(vec3(r.x, r.y - t * .30, r.z), .045, vec3(g.w * .2)) * 2.6 * s; r.x += .35 * s * sin(t * (.8 + h.y) + h.z * 30.); p = r + normalize(vec3(r.xy + vec2(0, 2.), 4.)) * a.w * 6. * h.w; float wink = .6 + .4 * sin(t * (6. + 9. * h.y) + h.z * 60.); col = burn(.62 - .45 * s + .35 * h.w) * b.x * wink * (.15 + 1.5 * h.w * h.w * h.w) * smoothstep(0., .05, s) * smoothstep(1., .55, s); R = (.62 + 1.0 * h.z * h.z * h.z) * max(-p.z, 3.) / F; return true; }
+    if (q == 14u) { // the rubble it stands on: black stones, embers in the gaps
+        float crack = smoothstep(.45, 1.5, abs(bump(vec3(p.x * .11, p.z * .11, .2))) + .5 * abs(bump(vec3(p.x * .29, p.z * .29, .6)))), pulse = .55 + .45 * bump(vec3(p.x * .05, p.z * .05, c.y * .05)); float near = exp(-dot((p.xz + vec2(0, 17.)) * vec2(.13, .20), (p.xz + vec2(0, 17.)) * vec2(.13, .20))); p.y += .35 * bump(vec3(p.x * .10, p.z * .10, .8)) + .15 * bump(vec3(p.xz * .3, .1)); col = burn(.18 + .55 * crack * pulse + .25 * near) * b.y * (.05 + crack * (.35 + 1.6 * near)) * (.10 + 1.0 * h.w * h.w * h.w); R = max((.62 + .9 * h.z * h.z) * -p.z / F, .011); return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 1.5) p0 = p; else { float most = k.kind == 13u ? .09 : .20; if (went > most) p0 = mix(p, p0, most / went); } grain(p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind != 0u);
+}

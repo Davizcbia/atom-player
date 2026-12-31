@@ -77,4 +77,15 @@ void main()
     nor = normalize(up + side * x * .50 - dir * .22 * v); vu = vec2(x * lead, v);
     if (!wingy) p = slight(p, u.a.w, what > 15.5 && what < 16.5); vec3 q = turn(P.q, p) + P.p; look = vec4(iD.y, iD.z, seed, what < .5 ? iC.y : wingy ? -1. - 2. * iA.y : -1.); nor = turn(P.q, nor); pos = q; kind = vec4(what, len / max(wid, 1e-4), wid, wingy ? iC.x : what > 13.5 && what < 14.5 ? smoothstep(-.004, -.034, iA.y) * hangs(P) : 0.);
     gl_Position = q.z < u.near.x || (what > 15.5 && what < 16.5 && P.g.z > .97) ? vec4(0, 0, -1, 1) : onto(q);
+    // The feathers of a wing lie on one another like tiles. Each bends and trembles in its own way, so by their true places they cut through one another all the time: what hides what
+    // is told by an even wing instead (no two bend differently), with a step between the rows and a small one from each feather to the next.
+    if (what < 2.5 && gl_Position.z > 0.) {
+        vec3 b0, al0, n0, bk0; wing(P, iA.x, iA.y, b0, al0, n0, bk0); float far = 0.;
+        if (what < 1.5) {
+            float f0 = mix(iB.x, iB.x * .88 + .06, P.g.y) * (1. - .40 * clamp(P.w.y, 0., 1.) * hand), on = len * v + (what > .5 ? iC.z : 0.), d0 = on + iA.z; vec3 dir0 = bk0 * cos(f0) + al0 * sin(f0), side0 = normalize(cross(n0, dir0)); side0 *= sign(dot(side0, side) + 1e-6);
+            vec3 even = b0 + bk0 * iA.z + dir0 * on + side0 * x * wid * w + n0 * (P.b.w * (.12 + .55 * smoothstep(.30, .50, iA.y)) * 3.3 * d0 * d0); far = (turn(P.q, even) + P.p).z;
+        } else far = q.z;
+        float seen = clamp(dot(turn(P.q, n0), normalize(-q)) * 16., -1., 1.), row = what > 1.5 ? .056 * sign(seen + 1e-6) : what < .5 ? (iB.y > .003 ? -.006 : 0.) : iB.y * 4.6 + .004 * iC.x;
+        far -= seen * (row + .060 * iA.y) * smoothstep(.015, .09, iA.y); gl_Position.z = gl_Position.w * (1. - u.near.x / max(far, u.near.x * 1.01));
+    }
 }

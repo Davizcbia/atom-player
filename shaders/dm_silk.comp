@@ -1,0 +1,36 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// Silk: the whole picture full of threads of many colours that turn slowly round the artist's mark; this comes undone into them and gathers again with the beat.
+// fx 0: the silk's light, how fine it is drawn, its clock, how white | 1: his lines, his grains, how far he has come undone, how he is lit | 2: how far we have gone, the turning, thrown outwards, loose grains
+// 3: the light of the four kinds of threads
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+bool own() { return u.tone[0].z > .35 || u.tone[0].y > .35; }
+vec3 dye(float n) // n 0..4: the threads' colours; covers without one of their own have the show's: red, gold, green, blue, violet
+{
+    vec3 a, b; n = fract(n / 5.) * 5.; if (own()) { vec3 c0 = u.tone[0].rgb, c1 = u.tone[1].rgb, c2 = u.tone[2].rgb, c3 = c0.zxy * .8 + c0 * .2, c4 = mix(u.tone[3].rgb, c0, .35); vec3 l[5] = vec3[5](c0, c2, c1, c3, c4); a = l[int(n)]; b = l[(int(n) + 1) % 5]; }
+    else { vec3 l[5] = vec3[5](vec3(1., .03, .02), vec3(1., .62, .16), vec3(.42, .95, .16), vec3(.06, .22, 1.1), vec3(.62, .06, 1.)); a = l[int(n)]; b = l[(int(n) + 1) % 5]; }
+    return mix(a, b, smoothstep(.60, 1., fract(n)));
+}
+vec3 turn(vec3 p, float a) { return vec3(p.xy * mat2(cos(a), sin(a), -sin(a), cos(a)), p.z); }
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
+{
+    vec4 a = u.fx[w], b = u.fx[w + 1], c = u.fx[w + 2], d = u.fx[w + 3]; float t = a.z; p = k.p; R = .02; col = vec3(0); uint q = k.kind; vec3 white = u.tone[3].rgb, go = vec3(t * .0040, -t * .0030, t * .0050); const vec3 mid = vec3(0, 0, -17.);
+    if (q == 0u || q == 4u) { // the mark, and what flows out of it
+        float S = u.tone[2].w * .80; vec3 o = vec3(k.p.x * S, (k.p.y - .5) * S, k.p.z * (q == 0u ? .05 : 1.4)); vec4 l = rnd(lot(i), 21u); float flee = b.z * (h.x < .30 ? 1. : .12) + c.z * h.w; p = mid + o; if (flee > .004) { float s = fract(h.y + t * .10), len = flee * (2. + 9. * h.z * h.z) * s; p = mid + walk(o, .060, len, normalize(vec3(o.xy, .6)) * .5 + vec3(0, .1, 0), go); }
+        vec3 hue = mix(white, dye(k.p.y * 1.6 + t * .02 + .4), .55 * smoothstep(.0, 3., length(p - mid - o)) + .15); if (q == 0u) { if (h.y > .6) return false; col = hue * b.x * k.tone * .55; R = .016; } else { col = hue * b.y * (.25 + .7 * h.w) * (.10 + 1.3 * k.own * k.own) * .26; R = .0115 + .0045 * h.x; col *= 1.5; } return true; }
+    if (q == 10u) { // the threads
+        vec4 l = rnd(lot(i), 21u); float loose = smoothstep(.62, .96, l.y); vec3 r = root(i, q, k.p), self = k.p; float goes = -3. - mod(-r.z - 3. - c.x, 33.) - r.z; r += threads(r, .024, .62 * a.y, 0., go * .5) * (1. - .6 * loose); r += threads(r, .060, .34 * a.y, .15, go) * (1. - loose); r = mix(r, self, .012 + .9 * loose) + (h.yzw - .5) * (.022 + 1.1 * loose); // sheets of fine threads, not knots
+        float s = fract(h.x * 1.7 + t * .040 * (.5 + l.z)); r = walk(r, .040, s * a.y * (4.0 + 10. * l.w * l.w), vec3(.12, .05, .05), go); r += (textureLod(fa, r * .40 + go * 2., 0.).xyz * .11 + textureLod(fb, r * 1.1, 0.).xyz * .034) * a.y; vec3 rr = r; r.z += goes; r = turn(r, c.y); if (c.z > 0.) r += normalize(vec3(r.xy, r.z * .15 + 3.)) * c.z * (2. + 9. * h.w); p = r;
+        float region = 2.4 + 2.4 * bump(vec3(rr.xy * .013 + .1, rr.z * .006)) + .30 * bump(vec3(rr.xy * .05, rr.z * .02) + .3) + .16 * (l.x - .5) + rr.x * .06; float kind = mod(floor(region + .5), 4.); float lit = kind < .5 ? d.x : kind < 1.5 ? d.y : kind < 2.5 ? d.z : d.w; vec3 hue = dye(region); hue = mix(hue, white, clamp(a.w * .8 + .75 * step(.90, h.w) + .30 * step(.82, l.x), 0., .92));
+        float near = smoothstep(-2.6, -7., r.z) * smoothstep(-36., -27., r.z), hole = 1. - .80 * exp(-dot(r.xy, r.xy) / 13.) * smoothstep(-4., -12., r.z); col = hue * a.x * lit * near * hole * smoothstep(0., .1, s) * smoothstep(1., .72, s) * mix(1.25, .40, loose) * (.18 + 1.15 * h.z * h.z) * (.35 + .95 * step(.70, fract(l.x * 9.7)) + .4 * l.z) * smoothstep(-1.6, .6, bump(vec3(rr.xy * .021, rr.z * .010 + .6))) * 1.75; R = max((.56 + .36 * h.w * h.w + .9 * step(.985, h.w)) * -r.z / F, .0085); return true; }
+    if (q == 13u) { p.z = -2.5 - mod(-k.p.z - 2.5 - c.x * 1.3, 33.); p = turn(p, c.y * .6) + stir(p, .05, vec3(t * .004)) * .8; if (c.z > 0.) p += normalize(vec3(p.xy, 2.)) * c.z * 6. * h.x; col = mix(dye(h.y * 5.), white, .3 + .5 * h.z) * c.w * (.08 + 1.0 * h.w * h.w * h.w) * smoothstep(-2.6, -6., p.z) * smoothstep(-36., -28., p.z); R = (.75 + 1.3 * h.x * h.x * h.x) * -p.z / F; return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; bool drawn = k.kind == 10u && u.fx[2].z < .03 && rnd(lot(i), 21u).y < .74; vec4 back = h; if (drawn) back.x -= .0075; /* each grain of a thread is a short piece of it, up to the next one: the thread is whole */
+    if (!where(i, k, back, drawn ? 0 : 8, p0, c0, R0)) p0 = p; float went = length(p - p0), most = drawn ? .16 : k.kind == 10u ? .05 : .2; if (went > 1.) p0 = p; else if (went > most) p0 = mix(p, p0, most / went); grain(p0, p, R, max(c, 0.) * u.more.w, h.w, false);
+}

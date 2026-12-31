@@ -196,10 +196,10 @@ void Discs::rest()
     for (Pic& p : pic_) p = {};
 }
 
-bool Discs::make(QRhi* rhi, QRhiRenderPassDescriptor* pass, int samples)
+bool Discs::make(QRhi* rhi, QRhiRenderPassDescriptor* pass, int samples, QRhiRenderPassDescriptor* flat)
 {
     rhi_ = rhi;
-    p_.reset();
+    p_.reset(); flat_.reset();
     if (pass_.empty()) return false;
     auto shader = [](const char* name) { QFile f(QStringLiteral(":/shaders/%1.qsb").arg(QLatin1String(name))); return f.open(QIODevice::ReadOnly) ? QShader::fromSerialized(f.readAll()) : QShader(); };
     using B = QRhiShaderResourceBinding;
@@ -214,19 +214,23 @@ bool Discs::make(QRhi* rhi, QRhiRenderPassDescriptor* pass, int samples)
         n.srb->setBindings({B::uniformBuffer(0, B::VertexStage | B::FragmentStage, n.u.get()), B::sampledTexture(1, B::FragmentStage, n.a, smooth_.get()), B::sampledTexture(2, B::FragmentStage, n.b, smooth_.get())});
         n.srb->create();
     }
-    p_.reset(rhi->newGraphicsPipeline());
-    p_->setShaderStages({{QRhiShaderStage::Vertex, shader("ph_disc.vert")}, {QRhiShaderStage::Fragment, shader("ph_disc.frag")}});
-    QRhiGraphicsPipeline::TargetBlend over;
-    over.enable = true;
-    over.srcColor = over.srcAlpha = QRhiGraphicsPipeline::One;
-    over.dstColor = over.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
-    p_->setTargetBlends({over});
-    p_->setTopology(QRhiGraphicsPipeline::TriangleStrip);
-    p_->setSampleCount(samples);
-    p_->setVertexInputLayout({});
-    p_->setShaderResourceBindings(unit_[0].srb.get());
-    p_->setRenderPassDescriptor(pass);
-    if (!p_->create()) p_.reset();
+    auto one = [&](Own<QRhiGraphicsPipeline>& p, QRhiRenderPassDescriptor* to, int n) {
+        p.reset(rhi->newGraphicsPipeline());
+        p->setShaderStages({{QRhiShaderStage::Vertex, shader("ph_disc.vert")}, {QRhiShaderStage::Fragment, shader("ph_disc.frag")}});
+        QRhiGraphicsPipeline::TargetBlend over;
+        over.enable = true;
+        over.srcColor = over.srcAlpha = QRhiGraphicsPipeline::One;
+        over.dstColor = over.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+        p->setTargetBlends({over});
+        p->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+        p->setSampleCount(n);
+        p->setVertexInputLayout({});
+        p->setShaderResourceBindings(unit_[0].srb.get());
+        p->setRenderPassDescriptor(to);
+        if (!p->create()) p.reset();
+    };
+    one(p_, pass, samples);
+    if (flat) one(flat_, flat, 1);
     return p_ != nullptr;
 }
 
@@ -378,12 +382,13 @@ void Discs::update(QRhiResourceUpdateBatch* u, double t, double W, double H, dou
     }
 }
 
-void Discs::draw(QRhiCommandBuffer* cb)
+void Discs::draw(QRhiCommandBuffer* cb, bool flat)
 {
-    if (!p_) return;
+    QRhiGraphicsPipeline* p = flat ? flat_.get() : p_.get();
+    if (!p) return;
     bool first = true;
     for (const Unit& n : unit_) if (n.on) {
-        if (first) cb->setGraphicsPipeline(p_.get());
+        if (first) cb->setGraphicsPipeline(p);
         first = false;
         cb->setShaderResources(n.srb.get());
         cb->draw(4);

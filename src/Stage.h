@@ -4,6 +4,7 @@
 #include "Screen.h"
 #include "Solid.h"
 #include "Film.h"
+#include "Dome.h"
 #include "GoBack.h"
 #include "Phoenix.h"
 #include <QImage>
@@ -30,7 +31,7 @@ public:
     void setScale(float s); // the picture is worked out this much smaller, or larger, than the window (0.25 .. 1.5)
     void setShare(float s) { share_ = std::clamp(s, 0.02f, 1.f); } // only so many of the particles, each as much brighter
     void setDim(float d) { dim_ = d; } // a scene that gets brighter the more particles there are is turned down by so much
-    void setSmooth(int samples) { solid_.setSamples(samples); phoenix_.setSamples(samples); goBack_.setSamples(samples); } // anti-aliasing (MSAA) of what is solid; 1: none
+    void setSmooth(int samples) { solid_.setSamples(samples); phoenix_.setSamples(samples); goBack_.setSamples(samples); dome.setSamples(samples); } // anti-aliasing (MSAA) of what is solid; 1: none
     void setEmbers(float share) { phoenix_.setShare(share); goBack_.setShare(share); } // the phoenix's grains of light, and Go Back's
     std::vector<int> smooths() const; // what the card can do: 1, 2, 4, 8
     // Another number of particles. The new ones are made ready bit by bit while the old go on; then, at a moment that suits
@@ -62,6 +63,8 @@ public:
     void setRounds(Discs::Source s) { phoenix_.discs.tell(std::move(s)); } // what its round pictures may show; worked on only while it is on
     bool useGoBack(const QString& folder, bool quick); // the third (GoBack.h): egg/goback
     const GoBack& goBack() const { return goBack_; }
+    Dome dome; // the places after the Sphere shows; set up by main.cpp (useDome)
+    bool useDome(bool quick);
     // The start (sand.glsl): st is its time, shape how far what lies under the sand shows, seen how much of it is there yet.
     void setSand(bool on, float st = 0, float shape = 0, float seen = 1) { sand_[0] = on ? 1.f : 0.f; sand_[1] = st; sand_[2] = shape; sand_[3] = seen; }
     void frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& look, float dt, Over* over = nullptr);
@@ -138,5 +141,5 @@ private:
     bool havePending_ = false, haveBody_ = false, haveLogo_ = false, first_ = true;
     int to_ = 0;          // which home buffer is the cover now
     float mix_ = 0;       // 0: home_[0], 1: home_[1]
-    float gainOf_[2] = {1, 1};
+    float gainOf_[2] = {1, 1}, plainOf_[2] = {1, 1};
 };

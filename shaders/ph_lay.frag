@@ -7,6 +7,12 @@ layout(std140, binding = 3) uniform C { vec4 at, how, lo, hi, look, cool, warm, 
 void main()
 {
     o = texture(t, uv); float R = s.warm2.w; if (R < 0.) {
+        if (s.warm2.z > 9.5) { // a real cloud has its own depth and glow: a little light round about it, and out of focus only when it is right before us
+            vec2 unit = vec2(1., float(textureSize(t, 0).x) / float(textureSize(t, 0).y)); float width = min(-R, .88), blur = .10 + .75 * smoothstep(1.9, 3.4, -R); vec4 halo = vec4(0.), close = o * 2.; float turn = .42 * fract(dot(floor(gl_FragCoord.xy), vec2(.75487767, .56984029)));
+            float size = float(textureSize(t, 0).x) * width, l1 = max(0., log2(size * .0095)), l2 = max(0., log2(size * .0015)); // how small a copy of the picture is as coarse as the places are apart
+            for (int i = 0; i < 12; i++) { float a = float(i) * 2.3999632 + turn; vec2 d = unit * vec2(cos(a), sin(a)) * sqrt((float(i) + .5) / 12.); vec4 far = textureLod(t, uv + d * width * .033, l1); far.rgb = min(far.rgb, vec3(.06 + 1.7 * far.a)); /* not the small bright stars */ halo += far * (1. - float(i) / 13.5); if (blur > .12) close += textureLod(t, uv + d * width * .0052, l2); }
+            if (blur > .12) o = mix(o, close / 14., blur); o.rgb += halo.rgb / 7.1111 * vec3(.30, .30, .38) * (1. - .75 * o.a); return;
+        }
         // Two scattering lengths. Keep the eye sockets dark and let the
         // illuminated edge bleed into space, even where coverage is zero.
         vec2 unit=vec2(1.,float(textureSize(t,0).x)/float(textureSize(t,0).y));

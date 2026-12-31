@@ -11,9 +11,9 @@ layout(binding = 6) uniform sampler2D deep; // how far away the bird itself is
 #include "em_grain.glsl"
 void put(vec2 q, float R, float I, float hot, float chance)
 {
-    int W = int(e.pic.x), H = int(e.pic.y), r = min(int(ceil(R * 1.9)), 30); ivec2 c = ivec2(floor(q)); float k = I * 4096.;
-    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
-        ivec2 a = c + ivec2(x, y); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue;
+    int W = int(e.pic.x); float k = I * 4096., far = min(R * 1.9, 30.); ivec2 lo = max(ivec2(ceil(q - far - .5)), ivec2(0)), hi = min(ivec2(floor(q + far - .5)), ivec2(e.pic.xy) - 1); // only the places whose middle it can reach
+    for (int y = lo.y; y <= hi.y; y++) for (int x = lo.x; x <= hi.x; x++) {
+        ivec2 a = ivec2(x, y);
         vec2 d = vec2(a) + .5 - q; float g = k * (exp(-dot(d, d) / (R * R)) - .027); if (g < .4) continue; uint n = uint(g + chance), at = uint(a.y * W + a.x) * 3u;
         atomicAdd(sum.n[at], n); atomicAdd(sum.n[at + 1u], uint(g * hot + chance));
     }
@@ -21,9 +21,9 @@ void put(vec2 q, float R, float I, float hot, float chance)
 // A spark: a grain large and bright enough to be seen by itself.
 void spark(vec2 q, float R, float I, float chance)
 {
-    int W = int(e.pic.x), H = int(e.pic.y), r = min(int(ceil(R * 1.8)), 22); ivec2 c = ivec2(floor(q)); float k = I * 4096.;
-    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
-        ivec2 a = c + ivec2(x, y); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue;
+    int W = int(e.pic.x); float k = I * 4096., far = min(R * 1.88, 22.); ivec2 lo = max(ivec2(ceil(q - far - .5)), ivec2(0)), hi = min(ivec2(floor(q + far - .5)), ivec2(e.pic.xy) - 1);
+    for (int y = lo.y; y <= hi.y; y++) for (int x = lo.x; x <= hi.x; x++) {
+        ivec2 a = ivec2(x, y);
         vec2 d = vec2(a) + .5 - q; float g = k * (exp(-dot(d, d) / (R * R)) - .03); if (g < .4) continue; atomicAdd(sum.n[uint(a.y * W + a.x) * 3u + 2u], uint(g + chance));
     }
 }

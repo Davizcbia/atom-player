@@ -10,6 +10,6 @@ vec3 fire(float h) { return h < .5 ? mix(vec3(1., .185, .050), vec3(1., .330, .1
 void main()
 {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), s = ivec2(e.pic.xy); if (p.x >= s.x || p.y >= s.y) return;
-    uint i = uint(p.y * s.x + p.x) * 3u; float I = float(sum.n[i]) / 4096., H = float(sum.n[i + 1u]) / 4096.; float S = float(sum.n[i + 2u]) / 4096.; sum.n[i] = 0u; sum.n[i + 1u] = 0u; sum.n[i + 2u] = 0u;
+    uint i = uint(p.y * s.x + p.x) * 3u; float I = float(sum.n[i]) / 4096., H = float(sum.n[i + 1u]) / 4096.; float S = float(sum.n[i + 2u]) / 4096.; if (I > 0. || H > 0. || S > 0.) { sum.n[i] = 0u; sum.n[i + 1u] = 0u; sum.n[i + 2u] = 0u; }
     float h = I > 0. ? clamp(H / I, 0., 1.) : 0.; imageStore(picture, p, vec4(fire(h) * I, S));
 }

@@ -1,0 +1,45 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The cocoon: far off in the dark a vault woven of falling light, white and golden in turn with the beat; we come nearer all the time. With a drop its air begins to turn, and
+// grains flood out of it past us, over the floor and along the walls.
+// fx 0: the vault's light, how white it is, the fall's clock, the back wall | 1: its ribs, how far the air turns, that clock, the flood | 2: the flood's clock, the heaps at both sides, the boards with the name, the floor
+// 3: dust, -, who stands in the door (dm_solid.frag), - | 4: thrown outwards, -, -, -
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+const float G0 = -3.5;
+vec3 pale(vec4 h) { return u.tone[3].rgb * (.80 + .3 * h.x) + vec3(-.04, .13, -.06) * h.y + .20 * (vec3(h.y, h.z, h.w) - .5); }
+vec3 tint(vec3 gold, vec4 h, float white, vec3 p) { float out1 = length(vec2(p.x / 11.5, (p.y + 3.5) / 15.)); float in1 = clamp(white + smoothstep(1.12, .20, out1 + (h.x - .5) * .55) * .95, 0., 1.); return mix(mix(gold, u.tone[2].rgb, smoothstep(.0, .55, in1)), pale(h), smoothstep(.45, 1., in1)); } // golden towards its outside, white within
+float roof(float x, float wide, float top) { return G0 + (top - G0) * sqrt(max(0., 1. - pow(min(abs(x) / wide, 1.), 2.7))); }
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
+{
+    vec4 a = u.fx[w], b = u.fx[w + 1], c = u.fx[w + 2], d = u.fx[w + 3], e = u.fx[w + 4]; p = k.p; R = .02; col = vec3(0); uint q = k.kind; vec3 white = u.tone[3].rgb, red = u.tone[0].rgb, orange = u.tone[1].rgb, hot = u.tone[2].rgb;
+    vec3 gold = mix(mix(red, orange, .55 + .45 * h.x), hot, .15 + .85 * h.y * h.y), own = mix(gold, pale(h), a.y); float t = a.z;
+    if (q == 10u) { // threads of grains that fall from the vault: every lot one of them
+        if (a.x < .004) return false; vec4 o = rnd(lot(i), 21u), g = rnd(lot(i), 22u); float side = o.x < .5 ? -1. : 1., x = o.y < .22 ? 9.0 + (g.x - .5) * .7 : o.y < .42 ? 7.0 + (g.x - .5) * .5 : o.y < .52 ? 11.0 + (g.x - .5) * 1.2 : mix(3.2, 11.6, sqrt(g.x)); if (o.y >= .42 && fract(o.w * 7.3) < .45) return false; float z = o.y < .22 ? 28. : o.y < .42 ? 33.5 : mix(27., 36., g.y); if (o.y < .42) { bool near = o.y < .22; float s = fract(h.y + t * .11 * (.7 + .6 * g.z)), gg = mix(1.5708, 0., pow(s, 1.12)), wide = near ? 9.0 : 7.0, high = near ? 10.7 : 9.1, off = g.x * g.x * g.x * 1.5; p = vec3(side * (wide + off) * pow(max(cos(gg), 0.), .72), G0 + (high + off - G0) * pow(max(sin(gg), 0.), .74), -z) + (h.xyz - .5) * (.10 + .8 * h.y * h.y * h.y); if (h.w < .60) return false; col = tint(gold, h, a.y, p) * a.x * (.15 + 2.2 * (h.w - .6)) * mix(.45, 1.25, smoothstep(-.9, .8, bump(vec3(p.xy * .13, z * .2)))) * mix(1., .75, a.y) * (1. - .4 * b.y); R = .024 + .012 * h.z * h.z; return true; } // down along a rib
+        float top = roof(x, 11.9, 11.3), s = fract(h.y + t * .16 * (.7 + .6 * g.z)); top = mix(top, mix(G0, top, .55 + .45 * g.w), step(.52, o.y)); if (h.w < .66) return false; p = vec3(side * x + (h.x - .5) * (.07 + .45 * h.z * h.z * h.z * h.z) + .10 * sin(s * 5. + g.z * 20.), mix(top, G0, pow(s, 1.5)), -z + (h.z - .5) * .3); p.x += .25 * b.y * sin(p.y * .7 + t); float ends = smoothstep(0., .08, s) * 1.;
+        col = tint(gold, h, a.y, p) * a.x * ends * (.20 + 3.6 * (h.w - .66)) * (.55 + .9 * fract(o.w * 13.7)) * mix(.22, 1.9, smoothstep(-.7, 1.3, bump(vec3(side * x * .16, z * .12, .13)) + .5 * bump(vec3(side * x * .6, z * .3, .6)))) * mix(1.2, .85, a.y) * (1. - .4 * b.y); R = .024 + .014 * h.z * h.z; return true; }
+    if (q == 19u) { // the ribs, and what is left of the roof between them
+        p += fold(p, .12, .06 + .12 * b.y, vec3(0, -t * .02, 0)) + (h.yzw - .5) * .22 * h.x; p.y -= .5 * fract(h.y + t * .1) * step(.7, h.z); float ring = k.own < .5 ? 1. : .55 * step(.25, fract(k.p.x * .42 + k.p.z * .3)); if (h.w < .45) return false; col = tint(gold, h, a.y, p) * b.x * 2.2 * ring * (.12 + 1.9 * (h.w - .45)) * mix(.18, 1.5, smoothstep(-.8, .9, bump(vec3(p.x * .11, p.y * .11, p.z * .16 + .7)))); p.y += (h.y > .8 ? 1.4 : 0.) * h.x * h.x * smoothstep(3., 8., p.y); R = .023 + .012 * h.z; return true; }
+    if (q == 13u) { // the wall at the back, a veil of falling grains, with the door left out
+        float s = fract(h.y + t * .13 * (.6 + .8 * h.z)); p.y = mix(roof(k.p.x, 7.6, 8.8), G0, s); if (abs(p.x) < 2.75 && p.y < 2.7 && k.tone < .5) return false; if (h.w < .62) return false; if (k.tone > .5) p = vec3(k.p.x + sign(k.p.x) * .3 * h.z * h.z, mix(2.7, G0, s), k.p.z); p.x += (h.x - .5) * .15 + .12 * sin(p.y * .9 + k.p.x); col = tint(gold, h, a.y, p) * a.w * (k.tone > .5 ? 1.3 : .95) * (.12 + 2.4 * (h.w - .62)); R = .028 + .012 * h.y; return true; }
+    if (q == 14u) { p.y += .10 * bump(vec3(p.xz * .05, .2)) + .03 * h.x; float near = smoothstep(-24., -29., p.z); p += (h.yzw - .5) * vec3(.2, .45 * h.y, .2); col = mix(own, mix(red, orange, h.z), .3 * (1. - a.y)) * (c.w * .35 + near * a.x * .55) * (.12 + h.w * h.w); R = .020 + .008 * h.y; return true; }
+    if (q == 15u) { // a heap of falling sparks at each side
+        if (c.y < .003) return false; float side = h.x < .5 ? -1. : 1., ang = k.own * 3.1416, r = 3.7 * sqrt(k.tone); vec2 o = vec2(cos(ang) * r, sin(ang) * r * 1.15); float s = fract(h.y + t * .22 * (.6 + .7 * h.z)); p = vec3(side * 15.6 + o.x, G0 + o.y * (1. - s) , -29. + (h.w - .5) * 2.5); p += fold(p, .10, .12, vec3(0, -t * .01, 0)); col = pale(h) * c.y * smoothstep(0., .1, s) * (.12 + 1.0 * h.w * h.w * h.w); R = .022 + .014 * h.z * h.z; return true; }
+    if (q == 8u || q == 12u) { // boards with the artist's lettering left dark in them
+        if (c.z < .003) return false; float A = max(u.more.z, .3), side = h.x > .5 ? -1. : 1., run = 8.6, high = min(mix(2.4, 1.5, smoothstep(1.2, 4., A)), run * .94 / A), v = q == 12u ? .5 + k.p.x * high / run : k.p.x, y = k.p.y; if (q == 8u && k.tone > .9 && written(vec2((v - .5) * run / high, y)) > .25) return false; vec3 inner = vec3(side * 12.0, G0 + .25, -34.), outer = vec3(side * 15.4, G0 + .25, -26.5); p = side > 0. ? mix(inner, outer, v) : mix(outer, inner, v); p.y += y * high;
+        if (q == 8u && k.tone < .9) p += (h.yzw - .5) * .5; p += fold(p, .1, .05, vec3(0, t * .008, 0)); col = pale(h) * c.z * (q == 12u ? .30 : k.tone * .65 * (.12 + .75 * h.y * h.y)); R = q == 12u ? .015 : .017 + .007 * h.z; return true; }
+    if (q == 16u) { // the vault's air turns: rings under its crown, level streams below
+        if (b.y < .003) return false; float t2 = b.z; vec4 o = rnd(lot(i), 21u); bool crown = o.x < .38; float y = crown ? 6.4 + 2.2 * o.y : mix(G0 + .2, 7.4, o.y); float room = crown ? 5.6 * sqrt(o.z) + .5 : 8.0 * sqrt(max(.05, 1. - pow((y - G0) / 14.6, 2.6))) * (.35 + .65 * sqrt(o.z)); float th = o.w * 6.283 + h.x * (.5 + 1.1 * o.z) + t2 * (crown ? 1.7 : 1.2) / (.8 + room * .22);
+        p = vec3(cos(th) * room, y + (h.y - .5) * .16 + .35 * sin(th * 2. + o.y * 9.) * (crown ? .4 : 1.), -32. + sin(th) * room * .55); p += fold(p, .10, crown ? .08 : .30, vec3(0, t2 * .02, 0)) + (h.yzw - .5) * .7 * h.w * h.w; if (abs(p.x) < 2.6 && p.y < 2.4 && p.z > -34. && h.z > .35) return false; if (h.w < .5) return false; col = tint(gold, h, a.y, p) * b.y * (.10 + 2.0 * (h.w - .5)) * (crown ? .75 : .85) * smoothstep(0., .15, h.x) * smoothstep(1., .6, h.x); R = .023 + .012 * h.z * h.z; return true; }
+    if (q == 17u) { // the flood
+        if (b.w < .003) return false; float s = fract(h.x + c.x * .055 * (.6 + .8 * h.y)); float z = mix(-35., -1.2, s); vec4 g = rnd(i, 8u); if (k.tone < .45) p = vec3((g.x - .5) * 34., G0 + .25 * bump(vec3(g.x * 1.4, z * .03, c.x * .01)) + .5 * pow(g.y, 6.), z); else if (k.tone < .80) p = vec3((g.z < .5 ? -1. : 1.) * (13.0 + 1.3 * bump(vec3(z * .04, g.y, .3)) + 2. * pow(g.w, 5.)), G0 + 15. * g.y, z); else p = vec3((g.x - .5) * 26., G0 + 13. * g.y, z);
+        p += stir(p * vec3(1, 1, .35), .026, vec3(c.x * .002)) * 1.5; p.y = max(p.y, G0); vec3 fire = mix(mix(red, orange, .35 + .65 * h.z), hot, .8 * h.w * h.w * h.w); fire = mix(fire, pale(h), .5 * a.y * step(.6, h.y)); col = fire * b.w * (.10 + .95 * h.z * h.z * h.z) * smoothstep(0., .12, s) * smoothstep(1., .94, s) * smoothstep(-7.5, -11., p.z); R = (.62 + .85 * h.w * h.w) * max(-p.z, 3.) / F; return true; }
+    if (q == 18u) { float s = fract(h.x + t * .02 * (.5 + h.y)); p += (h.yzw - .5) * vec3(5., 7., 5.) * (s - .5); p += normalize(p) * e.x * 4.; if (p.y < G0) return false; col = mix(gold, pale(h), .5) * d.x * (.1 + .9 * h.w * h.w * h.w) * smoothstep(0., .1, s) * smoothstep(1., .9, s); R = (.8 + 1.3 * h.y * h.y) * -p.z / F; return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.5) p0 = p; grain(p0, p, R, max(c, 0.) * u.more.w, h.w, false);
+}

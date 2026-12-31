@@ -115,7 +115,7 @@ void dropCrumbs(std::vector<uchar>& in, int W, int H)
 
 // Is what lies in front a subject, or only the ground, a frame, or an accident of a guessed depth? Pieces that only run
 // along the edges of the picture are taken away; the rest must reach its middle and have a real edge in depth.
-bool standsOut(std::vector<uchar>& in, const std::vector<float>& d, int W, int H)
+bool standsOut(std::vector<uchar>& in, const std::vector<float>& d, const QImage& img, int W, int H)
 {
     const int N = W * H;
     auto middle = [&](int p) { const float x = (p % W + 0.5f) / W - 0.5f, y = (p / W + 0.5f) / H - 0.5f; return x * x / 0.09f + y * y / 0.1444f < 1; };
@@ -153,7 +153,22 @@ bool standsOut(std::vector<uchar>& in, const std::vector<float>& d, int W, int H
     }
     fall /= std::max(1, edge);
     const double reach = double(mid) / std::max(1, whole), share = double(all) / N;
-    gStands = QStringLiteral("middle %1, edge %2, share %3").arg(reach, 0, 'f', 2).arg(fall, 0, 'f', 2).arg(share, 0, 'f', 2);
+    // How plain it is around it (how much of that has nearly one colour), and how much it stands out from that by its light and colour.
+    double plain = 0, apart = 0;
+    int mean[3] = {};
+    if (all > 0 && all < N) {
+        std::vector<uchar> of[3];
+        for (int i = 0; i < N; ++i) if (!in[i]) { const uchar* c = img.constScanLine(i / W) + (i % W) * 3; for (int k = 0; k < 3; ++k) of[k].push_back(c[k]); }
+        for (int k = 0; k < 3; ++k) { std::nth_element(of[k].begin(), of[k].begin() + of[k].size() / 2, of[k].end()); mean[k] = of[k][of[k].size() / 2]; }
+        for (int i = 0; i < N; ++i) {
+            const uchar* c = img.constScanLine(i / W) + (i % W) * 3;
+            const int far = std::max({std::abs(c[0] - mean[0]), std::abs(c[1] - mean[1]), std::abs(c[2] - mean[2])});
+            if (in[i]) apart += far > 40; else plain += far < 30;
+        }
+        plain /= N - all;
+        apart /= all;
+    }
+    gStands = QStringLiteral("middle %1, edge %2, share %3, plain %4, apart %5").arg(reach, 0, 'f', 2).arg(fall, 0, 'f', 2).arg(share, 0, 'f', 2).arg(plain, 0, 'f', 2).arg(apart, 0, 'f', 2);
     // Only what nobody could mistake. Measured on real covers: a monster, an angel, a robot fall 0.55 to 0.82 at their edge; a heap of
     // test tubes, a hill with a tree, half a landscape 0.25 to 0.36. Better the artist's mark than something one cannot name.
     // And it must be one thing, or two: not crumbs of many.
@@ -163,7 +178,26 @@ bool standsOut(std::vector<uchar>& in, const std::vector<float>& d, int W, int H
     std::sort(mass.rbegin(), mass.rend());
     const double main = double(mass.empty() ? 0 : mass[0] + (mass.size() > 1 ? mass[1] : 0)) / std::max(1, all);
     gStands += QStringLiteral(", whole %1").arg(main, 0, 'f', 2);
-    return share > 0.03 && share < 0.65 && main > 0.80 && (reach > 0.20 ? fall > 0.45 : reach > 0.09 && fall > 0.70);
+    // 0.45 until round 125: an angel on black (0.37), a woman, a lion, a flower, a disc were passed over. Looked at on 87 covers: from 0.35 on nearly all of them
+    // are somebody or something; hills, seas and heaps stay at 0.33 or below.
+    const bool yes = share > 0.03 && share < 0.65 && main > 0.80 && (reach > 0.17 ? fall > 0.35 : reach > 0.09 && fall > 0.55);
+    if (yes && plain > 0.70 && apart > 0.5) { // on a plain ground its colour tells more than the depth: what hangs together with it and is not the ground is a part of it (a dark wing)
+        std::vector<uchar> more = in;
+        todo.clear();
+        for (int i = 0; i < N; ++i) if (in[i]) todo.push_back(i);
+        int n = all;
+        while (!todo.empty()) {
+            const int p = todo.back(), x = p % W, y = p / W;
+            todo.pop_back();
+            const int next[4] = {x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1};
+            for (int q : next) if (q >= 0 && !more[q]) {
+                const uchar* c = img.constScanLine(q / W) + (q % W) * 3;
+                if (std::max({std::abs(c[0] - mean[0]), std::abs(c[1] - mean[1]), std::abs(c[2] - mean[2])}) > 24) { more[q] = 1; ++n; todo.push_back(q); }
+            }
+        }
+        if (n < all * 1.9 && n < N * 0.65) in = more;
+    }
+    return yes;
 }
 
 // Where the picture cuts the subject off at a side, its body ends in a slope, not in a wall
@@ -550,7 +584,7 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
     }
 
     // Is there a subject standing in front? (Otsu's split of the depths.)
-    std::vector<uchar> fg(N, 0);
+    std::vector<uchar> fg(N, 0), tried(N, 0); // tried: for looking at
     if (mark) {
         const std::vector<uchar> solid = noteSolid(W, H);
         for (int i = 0; i < N; ++i) { fg[i] = solid[i] > 127; d[i] = 0.5f; }
@@ -579,7 +613,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
             out.layered = true;
             for (int i = 0; i < N; ++i) fg[i] = d[i] >= t;
             dropCrumbs(fg, W, H);
-            out.layered = standsOut(fg, d, W, H);
+            out.layered = standsOut(fg, d, img, W, H);
+            tried = fg;
             if (!out.layered) std::fill(fg.begin(), fg.end(), uchar(0));
         }
     }
@@ -610,11 +645,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         }
     }
     if (mark) for (int i = 0; i < N; ++i) keep[i] = std::min(1.f, 1.3f * std::max({rgb[size_t(i) * 3], rgb[size_t(i) * 3 + 1], rgb[size_t(i) * 3 + 2]})); // every grain of the wind, however thick it is
-    if (!out.layered) { // nobody stands in front: the shapes themselves are the subject
-        double sum = 0;
-        for (float v : keep) sum += v;
-        for (int i = 0; i < N; ++i) fg[i] = sum > N * 0.03 ? keep[i] > 0.35f : 1;
-    }
+    const bool flat = !out.layered && !mark; // nobody stands in front: the whole cover, as it is (without its background it looked odd)
+    if (flat) std::fill(fg.begin(), fg.end(), uchar(1));
 
     // The subject as a body: its own relief, rounded towards its edges, closed at the back.
     const std::vector<float> deep = inside(fg, W, H);
@@ -627,8 +659,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         const float span = std::max(0.15f, hi - lo), body = out.layered ? 0.13f * H : 0.03f * H;
         for (int i = 0; i < N; ++i) {
             const float r = std::clamp(deep[i] / body, 0.f, 1.f);
-            bulge[i] = fg[i] ? std::sqrt(1 - (1 - r) * (1 - r)) * (out.layered ? 0.30f : 0.10f) : 0.f;
-            z[i] = fg[i] ? (d[i] - mean) / span * 0.75f + bulge[i] : mark ? 0.05f : -0.55f + (d[i] - 1) * 0.5f; // the wind blows where the note stands, not behind it
+            bulge[i] = fg[i] && !flat ? std::sqrt(1 - (1 - r) * (1 - r)) * (out.layered ? 0.30f : 0.10f) : 0.f;
+            z[i] = fg[i] ? (d[i] - mean) / span * (flat ? 0.40f : 0.75f) + bulge[i] : mark ? 0.05f : -0.34f + (d[i] - 1) * 0.35f; // the wind blows where the note stands, not behind it
         }
     }
     out.aspect = aspect;
@@ -664,6 +696,7 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
             b[0] = std::clamp((fg[i] ? 0.5f - deep[i] : away[i] - 0.5f) / (H / 2.f), -2.f, 2.f);
             const float rim = std::min({float(x) * W / kField, float(kField - 1 - x) * W / kField}) / (H / 2.f);
             b[0] = std::max({b[0], slope(1 - float(y) / kField) - rim, 0.08f - 2.f * y / kField});
+            if (flat) b[0] = 2; // a picture is nothing to run into
             b[1] = zf[i]; b[2] = zb[i]; b[3] = 0;
         }
     }
@@ -684,14 +717,15 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
 
     // More particles where the picture is bright, each one dimmer by as much: the sum stays the picture.
     std::vector<float> weight(N), cdf(N), cdfBack(N);
-    double total = 0, totalBack = 0, lumSum = 0, lumN = 0;
+    std::vector<float> plainly(N); // as bright places get more of them, in the whole picture
+    double total = 0, totalBack = 0, lumSum = 0, lumN = 0, lumAll = 0;
     for (int i = 0; i < N; ++i) {
         float* c = &rgb[size_t(i) * 3];
-        if (!fg[i] && light) // dark letters on a light ground: drawn in the cover's colour instead
-            for (int k = 0; k < 3; ++k) c[k] = c[k] * 0.4f + out.palette[0][k] * 0.35f;
         const float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
         const float mx = std::max({c[0], c[1], c[2]});
-        weight[i] = std::clamp(0.3f + 1.6f * std::sqrt(lum) + 0.5f * mx, 0.3f, 2.f) * (fg[i] ? 1.f : keep[i] < 0.08f ? 0.f : keep[i]);
+        lumAll += lum / N;
+        plainly[i] = std::clamp(0.3f + 1.6f * std::sqrt(lum) + 0.5f * mx, 0.3f, 2.f);
+        weight[i] = plainly[i] * (fg[i] ? 1.f : keep[i] < 0.08f ? 0.f : keep[i]);
         if (mark) weight[i] = lum + 1e-4f; // it thins out evenly towards its ends, instead of ending at its outline
         total += weight[i];
         cdf[i] = float(total);
@@ -704,6 +738,9 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
     // The subject is always lit about the same, whether the cover is dark or light.
     const float exposure = (mark ? 1.55f : 1.f) * std::clamp(0.17f / std::max(float(lumSum / std::max(1.0, lumN)), 1e-4f), 0.35f, 4.5f);
 
+    const float shown = std::clamp(0.17f / std::max(float(lumAll), 1e-4f), 0.35f, 3.f); // the whole cover
+    if (out.layered && !mark) out.plain = shown / exposure;
+
     count = std::max(256, count / 256 * 256);
     const int nWorld = int(count * 0.36) / 256 * 256, nDust = count / 60, nBack = totalBack > 0 ? count / 14 : 0, nFront = count - nWorld - nDust - nBack;
     out.world = nWorld;
@@ -715,7 +752,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
     std::vector<int> order(count); // the world's first (drawn before the subject, which stands in front of it)
     std::iota(order.begin(), order.end(), 0);
     std::shuffle(order.begin() + nWorld, order.end(), rng);
-    { // The picture behind, without the subject and the letters, over the whole window: beyond the
+    const float part = flat ? float(nFront) / (nFront + nWorld) : 1.f; // both kinds make the picture together
+    if (mark) { // The picture behind, without the subject and the letters, over the whole window: beyond the
       // cover its edge goes on, mirrored and drawn out.
         std::vector<float> have(N), back[3];
         for (int i = 0; i < N; ++i) have[i] = !fg[i] && keep[i] < 0.2f ? 1.f : 0.f;
@@ -754,12 +792,40 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         }
     }
 
+    if (!mark) { // the rest of the cover: what lies around the subject, and a little of what may lie behind its edge
+        std::vector<float> have(N), back[3], cdfRest(N), rest(N);
+        for (int i = 0; i < N; ++i) have[i] = !fg[i];
+        for (int k = 0; k < 3; ++k) {
+            back[k].resize(N);
+            for (int i = 0; i < N; ++i) back[k][i] = rgb[size_t(i) * 3 + k];
+            if (out.layered) spread(back[k], have, W, H);
+        }
+        double sum = 0;
+        for (int i = 0; i < N; ++i) { // the shapes behind the subject (code 1) give some of it already
+            rest[i] = flat ? 1.f : fg[i] ? (deep[i] < 0.05f * H ? 0.8f : 0.f) : 1 - std::min(1.f, std::min(exposure, 1.f) * 0.55f * (keep[i] < 0.08f ? 0.f : keep[i]) / shown);
+            sum += plainly[i] * rest[i];
+            cdfRest[i] = float(sum);
+        }
+        const float each = float(sum / N) * shown * float(nFront) / std::max(1, nWorld) * (flat ? 1 - part : 1.f);
+        for (int i = 0; i < nWorld && sum > 0; ++i) {
+            const float r = float(std::fmod((i + 0.5) * 0.6180339887498949, 1.0) * sum); // evenly, and in no order
+            const int p = int(std::min<size_t>(N - 1, std::lower_bound(cdfRest.begin(), cdfRest.end(), r) - cdfRest.begin()));
+            const float u = (p % W + uni(rng)) / W, v = (p / W + uni(rng)) / H, in = std::clamp(std::min({u, 1 - u, v, 1 - v}) / 0.012f, 0.f, 1.f);
+            const float zAt = flat ? z[p] - uni(rng) * 0.02f : -0.34f + (std::min(d[p], 0.8f) - 1) * 0.35f - 0.03f * uni(rng), k = (kCameraDistance - zAt) / kCameraDistance;
+            float* h = &out.homes[size_t(i) * 8];
+            h[0] = (u - 0.5f) * 2 * aspect * k; h[1] = (0.5f - v) * 2 * k; h[2] = zAt;
+            h[3] = 1.25f;
+            for (int c = 0; c < 3; ++c) h[4 + c] = back[c][p] / plainly[p] * each * (in * in * (3 - 2 * in));
+            h[7] = 5 * 1024;
+        }
+    }
+
     auto place = [&](int slot, int pixel, float zAt, const float* c, float gain, int code, float way) {
         const int x = pixel % W, y = pixel / W;
         const float u = (x + uni(rng)) / W, v = (y + uni(rng)) / H;
         // Where the picture cuts the subject off, it frays instead of ending in a line.
         const float edge = std::min({u, 1 - u, v, 1 - v});
-        const float in = std::clamp(edge / (code == 1 ? 0.012f : 0.10f), 0.f, 1.f), side = std::clamp(std::min({u, 1 - u, v}) / 0.10f, 0.f, 1.f), loose = code == 1 ? 0.f : (1 - side) * (1 - side);
+        const float in = std::clamp(edge / (code == 1 ? 0.012f : 0.10f), 0.f, 1.f), side = std::clamp(std::min({u, 1 - u, v}) / 0.10f, 0.f, 1.f), loose = code == 1 ? 0.f : (1 - side) * (1 - side) * 0.35f;
         gain *= in * in * (3 - 2 * in) * 0.95f + 0.05f;
         const float k = (kCameraDistance - zAt) / kCameraDistance; // so that from the front it is the flat cover
         float* h = &out.homes[size_t(slot) * 8];
@@ -776,7 +842,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         const int pixel = int(std::min<size_t>(N - 1, std::lower_bound(cdf.begin(), cdf.end(), r) - cdf.begin()));
         const float* c = &rgb[size_t(pixel) * 3];
         const float gain = meanW / weight[pixel] * exposure;
-        if (fg[pixel]) place(order[n], pixel, z[pixel] + (out.layered ? 0.f : uni(rng) * -0.12f), c, gain, deep[pixel] < 4 && !mark ? 4 : 2, normal[pixel]);
+        if (flat) place(order[n], pixel, z[pixel] - uni(rng) * 0.02f, c, gain * part, 1, 16 * 32 + 16);
+        else if (fg[pixel]) place(order[n], pixel, z[pixel] + (out.layered ? 0.f : uni(rng) * -0.12f), c, gain, deep[pixel] < 4 && !mark ? 4 : 2, normal[pixel]);
         else place(order[n], pixel, z[pixel] - 0.14f * uni(rng), c, mark ? gain : meanW / weight[pixel] * std::min(exposure, 1.f) * keep[pixel] * 0.55f, 1, 16 * 32 + 16); // with a thickness
     }
     for (int i = 0; i < nBack; ++i, ++n) {
@@ -801,6 +868,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         std::vector<float> m(N);
         for (int i = 0; i < N; ++i) m[i] = fg[i] ? 1.f : 0.f;
         savePlane(m, W, H, dump + "/subject.png");
+        for (int i = 0; i < N; ++i) m[i] = tried[i] ? 1.f : 0.f;
+        savePlane(m, W, H, dump + "/tried.png");
         savePlane(keep, W, H, dump + "/shapes.png");
         img.save(dump + "/cover.png");
     }

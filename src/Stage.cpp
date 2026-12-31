@@ -178,6 +178,14 @@ bool Stage::useGoBack(const QString& folder, bool quick)
     return true;
 }
 
+bool Stage::useDome(bool quick)
+{
+    if (!dome.init(rhi_, finalPass_)) { error = dome.error; return false; }
+    dome.waits = quick;
+    if (!size_.isEmpty()) dome.resize(size_, out_);
+    return true;
+}
+
 void Stage::resize(const QSize& pixels)
 {
     out_ = pixels;
@@ -185,6 +193,7 @@ void Stage::resize(const QSize& pixels)
     const QSize inner = std::abs(scale - 1) < 0.001f ? pixels : QSize(std::max(1, qRound(pixels.width() * scale)), std::max(1, qRound(pixels.height() * scale)));
     if (phoenixOk_ && !pixels.isEmpty()) phoenix_.resize(inner, pixels);
     if (goBackOk_ && !pixels.isEmpty()) goBack_.resize(inner, pixels);
+    if (!pixels.isEmpty()) dome.resize(inner, pixels);
     if (filmOk_ && !pixels.isEmpty()) film_.resize(inner, pixels);
     if (inner == size_ || pixels.isEmpty()) return;
     size_ = inner;
@@ -387,7 +396,7 @@ void Stage::setCover(CoverData cover)
     sent_ = 0;
     havePending_ = true;
     take(cover, into);
-    if (first_) { gainOf_[1] = gainOf_[0]; markOf_[1] = markOf_[0]; }
+    if (first_) { gainOf_[1] = gainOf_[0]; markOf_[1] = markOf_[0]; plainOf_[1] = plainOf_[0]; }
 }
 
 void Stage::take(const CoverData& cover, int into)
@@ -401,6 +410,7 @@ void Stage::take(const CoverData& cover, int into)
     setLogos(cover.logos);
     // How bright one particle is, so that all of them together are as bright as the flat cover.
     gainOf_[into] = cover.area / (std::max(1, cover.front) * 0.77f);
+    plainOf_[into] = cover.plain;
     markOf_[into] = cover.mark ? 1.f : 0.f;
 }
 
@@ -615,6 +625,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     rest[114] = sand;
     rest[115] = corner;
     rest[116] = std::min(1.f, dense); // as many as the looks were made with, or fewer
+    rest[117] = plainOf_[0] + (plainOf_[1] - plainOf_[0]) * mix_;
     if (look.shape == 19) rest[108] = look.wide;
     if (look.shape == 22) rest[108] = look.worldAge;
     if (look.shape == 20) rest[108] = float(std::fmod(look.beatAt, 256.0));
@@ -658,6 +669,18 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
         cb->beginPass(target, Qt::black, {1.f, 0});
         if (bird) phoenix_.draw(cb); else if (whirl) goBack_.draw(cb); else film_.draw(cb);
         if (over) over->draw(cb);
+        cb->endPass();
+        return;
+    }
+    // The places after the Sphere shows: alone, the particles are not worked out either.
+    const bool domed = look.dome && look.domeOn > 0.001f && look.domeShot && look.domeShot->which && dome.ready(look.domeShot->which) && !(look.shape == 33 && look.film > 0.001f);
+    if (!domed) { dome.step(u); dome.warm(); }
+    if (domed && look.domeOn > 0.999f) {
+        dome.prepare(cb, u, *look.domeShot, output_, 1.f);
+        if (u) { cb->resourceUpdate(u); u = nullptr; }
+        cb->beginPass(target, Qt::black, {1.f, 0});
+        dome.draw(cb);
+        if (over) { cb->setViewport(QRhiViewport(0, 0, float(out_.width()), float(out_.height()))); over->draw(cb); }
         cb->endPass();
         return;
     }
@@ -724,6 +747,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     else if (whirl && look.film > 0.001f) goBack_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
     else if (egg && look.film > 0.001f) film_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
     else if (filmOk_) film_.bake(cb, fu); // its clouds, a little at a time from the start, so they are there when the song is (about 3 s)
+    if (domed) dome.prepare(cb, fu, *look.domeShot, output_, look.domeOn);
     if (fu) cb->resourceUpdate(fu);
     cb->beginPass(target, Qt::black, {1.f, 0});
     cb->setViewport(QRhiViewport(0, 0, float(out_.width()), float(out_.height())));
@@ -731,6 +755,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     cb->setShaderResources(finalSrb_.get());
     cb->draw(3);
     if (egg && look.film > 0.001f) { if (bird) phoenix_.draw(cb); else if (whirl) goBack_.draw(cb); else film_.draw(cb); }
+    if (domed) dome.draw(cb);
     if (over) over->draw(cb);
     cb->endPass();
 }

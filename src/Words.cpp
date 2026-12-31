@@ -14,7 +14,7 @@ const QHash<QString, QString>& book()
             {"穹顶", "Dome"}, {"喷泉", "Fountain"}, {"纸屑", "Confetti"}, {"烟柱", "Smoke plumes"}, {"歌手 logo", "Artist logo"}, {"星流", "Star stream"}, {"光球", "Ball of beams"}, {"云团", "Nebula"}, {"音箱", "Speakers"},
             {"光球尘雾", "Orbs and dust"}, {"旋涡之眼", "Eye of the vortex"}, {"旷野", "Open land"}, {"舞台灯", "Stage lights"}, {"封面屏幕墙", "Wall of screens"}, {"光速", "Light speed"}, {"光环隧道", "Tunnel of halos"}, {"黑洞", "Black hole"},
             {"双星系", "Twin galaxies"}, {"烟花球", "Fireworks"}, {"极光", "Aurora"}, {"光环和羽毛", "Halo and feathers"}, {"光绳", "Ropes of light"}, {"连线光球", "Linked orbs"}, {"电流网", "Electric net"}, {"粒子球", "Particle sphere"},
-            {"流线场", "Field lines"}, {"断弧", "Broken arcs"},
+            {"流线场", "Field lines"}, {"断弧", "Broken arcs"}, {"石门", "Stone gate"}, {"天窗长廊", "Hall of windows"}, {"立像柱廊", "Statue hall"}, {"名字闪电", "Name in lightning"}, {"石柱", "Pillars"}, {"光茧和光门", "Cocoon and gates"}, {"光门", "Gates of light"}, {"陨石谷", "Crater"}, {"丝网星云", "Silk nebula"}, {"灯廊", "Hall of lamps"}, {"星球", "Planets"}, {"霓虹柱廊", "Neon colonnade"}, {"线描教堂", "Church of lines"}, {"火", "Fire"}, {"圆门", "Round door"},
             // the pages
             {"效果", "Scenes"}, {"性能", "Quality"}, {"显示", "Display"}, {"壁纸", "Desktop"}, {"更新", "Updates"},
             // scenes

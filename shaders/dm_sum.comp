@@ -1,0 +1,15 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The grains' light, taken out of the numbers it was added up in; those are 0 again for the next picture.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "dm.glsl"
+layout(std430, binding = 2) buffer Sum { uint n[]; } sum;
+layout(binding = 3, rgba16f) uniform writeonly image2D picture;
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), s = ivec2(u.size.xy); if (p.x >= s.x || p.y >= s.y) return; uint i = uint(p.y * s.x + p.x) * 4u;
+    uvec4 n = uvec4(sum.n[i], sum.n[i + 1u], sum.n[i + 2u], sum.n[i + 3u]); vec3 c = vec3(n.xyz) / 1024.; float a = 0.;
+    if (n.w > 0u) { vec3 b = vec3((n.w >> 11u) & 31u, (n.w >> 5u) & 63u, n.w & 31u) / vec3(31., 63., 31.); b = b * b * 4.; float l = max(b.x, max(b.y, b.z)); a = clamp(l * 2.2, 0., 1.); c = c * (1. - .65 * a) + b; }
+    if (n.x + n.y + n.z + n.w > 0u) { sum.n[i] = 0u; sum.n[i + 1u] = 0u; sum.n[i + 2u] = 0u; sum.n[i + 3u] = 0u; }
+    imageStore(picture, p, vec4(c, a));
+}

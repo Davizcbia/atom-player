@@ -1,4 +1,5 @@
 #pragma once
+#include "DomeDirector.h"
 #include "Wall.h"
 #include <QString>
 #include <QVector3D>
@@ -62,6 +63,9 @@ struct Look {
     float filmFade = 1;  // 0: dark
     bool phoenix = false; // the second easter egg (Phoenix.h) instead of the first one's film
     bool goBack = false;  // the third (GoBack.h)
+    int dome = 0;         // the places after the Sphere shows (Dome.h): which one, how much of it covers what else is there, its picture
+    float domeOn = 0;
+    const DomeShot* domeShot = nullptr;
     float egg[12] = {}; // the easter egg (shape 33): where in the show (seconds of the recording), and its beats; see Conductor::running
     // Light that is no particles (Stage draws it into a small picture behind everything, light.frag).
     double beatAt = 0;  // the beat clock: a whole number at every beat, on its way to the next in between
@@ -81,11 +85,30 @@ struct Look {
     QVector3D tintColor{1, 1, 1}, hotColor{1, 0.55f, 0.2f}, flashColor{1, 1, 1};
 };
 
-enum class Scene { Form, Drift, Shatter, Arch, Sand, Threads, Bowl, Strings, Rings, Dome, Fountain, Confetti, Plumes, Mark, Stars, Beams, Nebula, Speakers, Orbs, Eye, Land, Lamps, Screens, Warp, Halo, Hole, Galaxy, Burst, Aurora, Feathers, Rope, Nodes, Current, Shell, Field, Arcs };
-constexpr int kScenes = 36;
-// Put away for now, not good enough yet: never comes, stands in no list and has no key. --scene still shows it.
-constexpr bool shelved(Scene s) { return s == Scene::Feathers; }
-constexpr int kShown = kScenes - 1; // those that are not
+enum class Scene { Form, Drift, Shatter, Arch, Sand, Threads, Bowl, Strings, Rings, Dome, Fountain, Confetti, Plumes, Mark, Stars, Beams, Nebula, Speakers, Orbs, Eye, Land, Lamps, Screens, Warp, Halo, Hole, Galaxy, Burst, Aurora, Feathers, Rope, Nodes, Current, Shell, Field, Arcs,
+    Gate, Vault, Giant, Bolt, Pillars, Cocoon, Gates, Crater, Silk, Lantern, Planets, Neon, Nave, Fire, Portal }; // the last fifteen: after the Sphere shows (Dome.h), they fill the whole picture; in the order of DomeShot::Which
+constexpr int kScenes = 51;
+constexpr int domeOf(Scene s) { return int(s) < int(Scene::Gate) ? 0 : int(s) - int(Scene::Gate) + 1; }
+// Put away for now, not good enough yet: never comes, stands in no list. --scene still shows it.
+// Those that looked much like another one became one with it: the other is shown, and took over what this one did better. It stands in no list;
+// --scene still shows it by itself. The mark still opens a song.
+constexpr Scene goesWith(Scene s)
+{
+    switch (s) {
+    case Scene::Gates: return Scene::Cocoon; // the arches are by themselves again: a calm white tunnel, he stands in it
+    case Scene::Neon: return Scene::Giant;
+    case Scene::Strings: return Scene::Pillars;
+    case Scene::Bowl: return Scene::Crater;
+    case Scene::Rings: return Scene::Portal;
+    case Scene::Orbs: return Scene::Planets;
+    case Scene::Lamps: return Scene::Lantern;
+    case Scene::Mark: return Scene::Bolt;
+    default: return s;
+    }
+}
+constexpr bool shelved(Scene s) { return s == Scene::Feathers || s == Scene::Aurora || goesWith(s) != s; } // the aurora is kept for the first easter egg
+constexpr int shownScenes() { int n = 0; for (int k = 0; k < kScenes; ++k) n += !shelved(Scene(k)); return n; }
+constexpr int kShown = shownScenes();
 const char* sceneName(Scene s);
 enum class Order { Music, Random, Row }; // which place comes next: by the kind of music, any, one after the other as they stand in Scene
 
@@ -132,6 +155,7 @@ public:
     // What is said of its song meanwhile is kept (asked_), so it comes in at the right place.
     void eggLater(bool later) { later_ = later; }
     bool eggWaits() const { return asked_.on; }
+    void setDome(bool ready) { domeReady_ = ready; } // Dome has made its places
     void setAspect(float wide) { aspect_ = wide; } // the window's width by its height
     double eggTime() const { return show_; }
     // By hand: never so far round that the side of the subject or a large empty part of the picture shows, and back to the front
@@ -145,11 +169,17 @@ public:
     }
     Scene scene() const { return scene_; }
     bool dark() const { return dark_; }
+    bool leaving() const { return look.dome && !domeOf(scene_); } // still seen over the next place: what it costs is not that one's
     float energy() const { return slow_; }
     Look look;
 
 private:
     void enter(Scene s);
+    void dome(double dt, const Features& f);
+    DomeDirector director_;
+    bool domeReady_ = false, domeDrop_ = false, domeLate_ = false;
+    float domeIn_ = 0;
+    double domeSwift_ = 0.45;
     void running(double dt, const Features& f);
     int eggWhich_ = 0;
     struct Asked { bool on = false, playing = true; double at = -1, wall = -1, length = 0; } asked_;
@@ -181,6 +211,8 @@ private:
     double t_ = 0, age_ = 0, quiet_ = 0, sand_ = 0, sinceBurst_ = 9, loudFor_ = 0, letGo_ = 0.3, sinceDrop_ = 99, thin_ = 0;
     float hitPeak_ = 0.5f, low_ = 0, pulse_ = 0, again_ = 0, recent_ = 0;
     bool dropped_ = false, logo_ = false;
+    bool part_ = false, partDrop_ = false; // a loud part goes on (a drop, or a chorus): the place stays until it is over; it began with a drop
+    double partFor_ = 0, partRest_ = 0;    // since when; for how long there was no bass, or a build
     double intro_ = 99;
     float apart_ = 0;
     int markHits_ = 0;
@@ -188,7 +220,8 @@ private:
     int drops_ = 0;
     Wall wall_;
     Scene heavyOne() const;
-    bool may(Scene s) const { return !off_[int(s)] && !shelved(s) && (s != Scene::Mark || logo_); }
+    bool may(Scene s) const { return !off_[int(s)] && !shelved(s) && (!domeOf(s) || domeReady_); }
+    bool opens() const { return logo_ && !off_[int(Scene::Bolt)]; } // a song begins with the artist's mark
     bool anyPlace() const; // is there one left that may come
     Scene quietOne(bool drift) const; // the cover itself, whole or a little loose, whichever may come
     bool off_[kScenes] = {};

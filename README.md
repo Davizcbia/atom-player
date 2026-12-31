@@ -24,6 +24,23 @@ Atom Player is a small Windows app for the second screen, the TV or the wall beh
 
 *The covers in these pictures were drawn for this page (see `demo/`).*
 
+### New in the source, not in the download yet
+
+The download is still 0.2.1. If you build the app yourself, you also get:
+
+| | |
+|---|---|
+| ![A sunken land under a shaft of light](docs/images/crater.webp) | ![The hall with windows overhead](docs/images/vault.webp) |
+| ![Planets round the name](docs/images/planets.webp) | ![The round door](docs/images/portal.webp) |
+
+- **15 new places in 13 scenes,** modelled on what the screen of the Sphere showed at live shows: gates and halls, pillars, a sunken land, planets, a wall of fire. The artist's logo or name, or the person on the cover, stands in them.
+- **41 scenes in the list.** Six older ones that looked much like another were merged into it, and the aurora now belongs to the first easter egg alone.
+- **No keys for single scenes.** Click a scene's name in the side panel instead.
+- **Better listening.** The scene no longer changes in the middle of a drop, and the program that is really playing is found faster.
+- **Covers.** A subject is recognised more often; a cover without one is shown whole.
+- **The phoenix** flies past nebulas that are real clouds now, each one model from far to near.
+- **Closing** the app no longer crashes or hangs now and then.
+
 ### Three easter eggs
 
 Three songs have a show of their own. There is nothing to switch on: **play the song in your music program while Atom Player is open.** The picture keeps to the song, also when you pause or skip.
@@ -81,7 +98,7 @@ Coming from 0.1.0: that version cannot update itself, so unzip the new one by ha
 
 | Key | Action |
 |---|---|
-| `1`–`9`, `Q`–`P`, `A`–`L`, `Z`–`/` | Show one scene (the letter stands beside it in the side panel) |
+| `1`–`9`, `Q`–`P`, `A`–`L`, `Z`–`/` | Show one scene (only in 0.2.1 and before; the letter stands beside it in the side panel) |
 | `0` | Back to automatic |
 | `Space` | A drop, by hand |
 | `←` `→` | Previous / next scene (with your own pictures: previous / next picture) |
@@ -119,6 +136,18 @@ The code is MIT, see [LICENSE](LICENSE). Third-party components are listed in [T
 ## 中文
 
 Atom Player 是一个 Windows 小程序，适合放在副屏、电视或者桌子后面的墙上。你用 **Apple Music、Spotify、网易云、QQ 音乐等音乐程序** 听歌时，它拿到专辑封面，用神经网络估出深度，重建成立体的粒子云，再放进 35 个场景里。场景参考了大型演唱会的现场视觉，所有画面都在显卡上实时渲染，跟着节拍动。
+
+### 源码里的新内容（下载包里还没有）
+
+下载包还是 0.2.1。自己从源码编译的话，还会有这些（动图见上面英文部分）：
+
+- **15 处新的地方，分在 13 个场景里**，参考了 Sphere 现场大屏上的画面：大门和长廊、石柱、陨石谷、星球、火墙等。里面放的是当前歌手的 logo 或名字，或者封面上的人。
+- **列表里一共 41 个场景**：六个和别的场景很像的老场景合并掉了，极光只留在第一个彩蛋里。
+- **去掉了一个场景一个按键**：在侧边栏里点场景名字来选。
+- **听得更准**：爆点中途不再换场景，也能更快找到真正在放歌的那个程序。
+- **封面**：更容易认出主体；没有主体的封面会完整显示。
+- **凤凰**飞过的星云改成了真正的云，每座从远到近都是同一个模型。
+- **退出**时不再偶尔崩溃或卡住。
 
 ### 三个彩蛋
 
@@ -163,7 +192,7 @@ Remix 和其他版本不会触发。三个都是代码实时画的，参考了 S
 
 | 按键 | 作用 |
 |---|---|
-| `1`–`9`、`Q`–`P`、`A`–`L`、`Z`–`/` | 切到某个场景（侧边栏里每个场景旁边写着对应的键） |
+| `1`–`9`、`Q`–`P`、`A`–`L`、`Z`–`/` | 切到某个场景（只在 0.2.1 和更早的版本里有；侧边栏里每个场景旁边写着对应的键） |
 | `0` | 回到自动 |
 | 空格 | 手动来一次“爆点” |
 | `←` `→` | 上一个 / 下一个场景（用自己的图片时是上一张 / 下一张） |

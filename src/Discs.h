@@ -25,10 +25,10 @@ public:
     };
     bool load(const QString& folder); // egg/phoenix/; false: there are none, and nothing is ever drawn
     void tell(Source s) { source_ = std::move(s); ++told_; }
-    bool make(QRhi* rhi, QRhiRenderPassDescriptor* pass, int samples); // whenever the picture they are drawn into is made again
+    bool make(QRhi* rhi, QRhiRenderPassDescriptor* pass, int samples, QRhiRenderPassDescriptor* flat = nullptr); // whenever the picture they are drawn into is made again
     // t: the second of the recording; the size of the picture, how many of its pixels the recording's width takes, the middle of what is seen.
     void update(QRhiResourceUpdateBatch* u, double t, double W, double H, double k, double x, double y);
-    void draw(QRhiCommandBuffer* cb); // behind the bird, before the sky
+    void draw(QRhiCommandBuffer* cb, bool flat = false); // behind the bird, before the sky
     void rest(); // the egg is over: lets go of everything but what it was told
     bool waits = false; // for checking: the pictures are made before going on
 
@@ -65,7 +65,7 @@ private:
     QRhi* rhi_ = nullptr;
     long frame_ = 0;
     int put_ = 0; // bytes given to the card in this frame
-    Own<QRhiGraphicsPipeline> p_;
+    Own<QRhiGraphicsPipeline> p_, flat_;
     Own<QRhiSampler> smooth_;
     Own<QRhiTexture> none_;
     bool cleared_ = true;

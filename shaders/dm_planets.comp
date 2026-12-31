@@ -1,0 +1,43 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// Planets of grains: they drift through a blue nebula round the artist's name, each of its own colour, and light up in turn. Before the drop they are drawn together; with it they burst into
+// clouds that fill everything, and a dark bubble comes by with who stands on the cover in it (dm_solid.frag, kinds 45, 46 and 3).
+// fx 0: the planets' light, a flash for each of three groups | 1: how far they have swollen, the nebula, bright strokes in it, the slow clock | 2: the name's lines, its grains, how far all has become clouds, the clouds' clock
+// 3: dust, how close the planets are, who is in the bubble, how white | 4: thrown outwards, -, -, - | 7: where the bubble is, how large
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+bool own() { return u.tone[0].z > .35 || u.tone[0].y > .35; }
+vec3 cold() { return own() ? u.tone[0].rgb * .9 + vec3(0, 0, .12) : vec3(.05, .11, 1.05); }
+vec3 dye(int n) { n = n % 6; vec3 w = u.tone[3].rgb; if (own()) return n == 0 ? mix(w, u.tone[0].rgb, .30) : n == 1 ? u.tone[2].rgb : n == 2 ? u.tone[0].rgb * 1.1 : n == 3 ? u.tone[1].rgb : n == 4 ? mix(u.tone[2].rgb, w, .5) : mix(u.tone[0].zxy, w, .25);
+    return n == 0 ? vec3(1., .62, .92) : n == 1 ? vec3(1., .50, .12) : n == 2 ? vec3(1., .035, .16) : n == 3 ? vec3(.62, .10, 1.) : n == 4 ? vec3(1., .86, .62) : vec3(.72, .86, .14); }
+vec3 pale(vec4 h) { return u.tone[3].rgb * (.80 + .25 * h.x); }
+void ballAt(int n, float t, float close, out vec3 c, out float r)
+{
+    vec4 v = rnd(uint(n), 81u), w = rnd(uint(n), 82u); float a = t * (.055 + .05 * v.x) * (v.y < .5 ? -1. : 1.) + v.z * 6.283; r = 1.15 + 2.1 * w.x * w.x + (n == 0 ? 1.0 : 0.);
+    c = vec3(sin(a) * (6.5 + 4.5 * w.y), (w.z - .42) * 8.5 + 1.1 * sin(a * 1.7 + v.w * 6.), -19. - cos(a) * (6. + 4. * w.w)); vec3 heap = vec3(vec2(cos(float(n) * 2.4), sin(float(n) * 2.4)) * (1.2 + .52 * float(n)) * vec2(1., .72), -17. + 1.5 * v.x); if (n == 8) { c.z += 7.; r = 1.9; } c.y += (v.w < .5 ? -1. : 1.) * 3.3 * smoothstep(-21., -15., c.z) * smoothstep(7., 3., abs(c.x)); /* none goes by before the name */ c = mix(c, heap, close); r *= 1. - .15 * close;
+}
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
+{
+    vec4 a = u.fx[w], b = u.fx[w + 1], c = u.fx[w + 2], d = u.fx[w + 3], e = u.fx[w + 4]; float t = b.w; p = k.p; R = .02; col = vec3(0); uint q = k.kind;
+    if (q == 11u || q == 12u) { // the name, in neon
+        if (h.y > (q == 12u ? .8 : .35)) return false; float A = max(u.more.z, .3), high = min(mix(3.6, 1.9, smoothstep(1.2, 4., A)), 8.6 / A); p = vec3(k.p.x * high, -.9 + (k.p.y - .5) * high, -16.5); p += fold(p, .10, .10 + 2.2 * c.z, vec3(0, t * .01, 0)); p += normalize(vec3(p.xy, 3.)) * e.x * (1. + 6. * h.w); col = mix(mix(cold(), vec3(.7, .25, 1.), own() ? .15 : .6), pale(h), .45 + .25 * h.x) * (q == 12u ? c.x : c.y * .45) * (.5 + .5 * smoothstep(-.6, .8, bump(vec3(k.p.x * .3, k.p.y * .3, t * .05)))) * pow(1. - c.z, 3.); R = q == 12u ? .0125 : .0115; return true; }
+    if (q == 20u) {
+        int n = int(k.tone * 15. + .5); vec3 mid; float r; ballAt(n, t, d.y, mid, r); int g = n % 3; float lit = a.x + (g == 0 ? a.y : g == 1 ? a.z : a.w); vec3 o = k.p; bool band = (n == 0 || n == 5) && k.own > .72; float shell1 = k.own < .60 ? 1. - .05 * h.x * h.x : pow(h.x, .42), spin = t * (.22 + .3 * fract(float(n) * .37)) * ((n & 1) == 0 ? 1. : -1.); o.xz = mat2(cos(spin), sin(spin), -sin(spin), cos(spin)) * o.xz; o = normalize(o + wind(o * shell1 * .20 + float(n) * .31 + t * .004) * .30);
+        float shell = shell1; vec3 at = mid + o * r * shell * (1. + .06 * a.y * h.y + b.x * (.4 + 2.6 * h.y * h.y)); vec3 nrm = o; if (band) { float ro = 1.34 + .48 * floor(h.x * 4.) / 4. + .09 * h.y, ga = atan(k.p.z, k.p.x) + t * .5 / ro; vec3 z = vec3(cos(ga), 0, sin(ga)) * ro; float ti = .42 + float(n) * .13; z = vec3(z.x, z.z * sin(ti), z.z * cos(ti)); z.xy = mat2(.94, .34, -.34, .94) * z.xy; at = mid + z * r * (1. + b.x * (.6 + 2.6 * h.y * h.y)); if (z.z < 0. && length(z.xy) < .97) return false; } vec3 hue = mix(dye(band ? n + 1 : n), pale(h), (band ? .35 : .10) + .5 * step(.90, h.y)); float veins = smoothstep(.1, 1.1, bump(o * shell * .42 + float(n) * .2 + t * .006)); float day = smoothstep(-.30, .85, dot(nrm, vec3(-.52, .58, .63))), light = lit * (.22 + .95 * h.w * h.w + .40 * veins) * (band ? .75 : (.10 + 1.35 * day) * (nrm.z > -.1 ? 1. : .12)); /* a day side and a night side */ hue = mix(hue, pale(h), .5 * veins * smoothstep(.6, 1.4, lit));
+        float m = smoothstep(h.z * .5, h.z * .5 + .5, c.z); if (m > 0.) { // clouds
+            vec4 v = rnd(i, 8u); float far = 5. + 22. * v.z * sqrt(v.z); vec3 z = vec3((fract(v.x + c.w * (.016 + .010 * v.w)) - .5) * (3. + far * 1.62), (v.y - .5) * (2. + far * .92), -far); z += stir(z, .030, vec3(c.w * .004)) * 3.2 + wind(z * .035 + c.w * .003) * 1.6; float thick = smoothstep(-.35, 1.0, bump(vec3(z.xy * .024, z.z * .02 + c.w * .004))); vec2 off = (z.xy / -z.z - u.fx[w + 7].xy / max(-u.fx[w + 7].z, 1.)) * 10.; float clear = smoothstep(.72 * u.fx[w + 7].w, 1.05 * u.fx[w + 7].w + .01, length(off)); float reg = bump(vec3(z.xy * .015 + .3, .4)) * 1.6 + 2.2; vec3 hz = mix(dye(int(reg)), dye(int(reg) + 1), smoothstep(.4, 1., fract(reg)));
+            at = mix(at, z, m); hue = mix(hue, mix(hz, pale(h), step(.86, h.y) * .8), m); light = mix(light, (a.x + .6 * (g == 0 ? a.y : g == 1 ? a.z : a.w)) * (.10 + 2.3 * h.w * h.w) * (.18 + .95 * thick) * clear * 1.5, m); }
+        { vec2 on = at.xy * (16.5 / max(-at.z, 1.)); float A = max(u.more.z, .3), high = min(mix(3.6, 1.9, smoothstep(1.2, 4., A)), 8.6 / A); float name = smoothstep(.75, .15, abs(on.y + .9) - high * .5) * smoothstep(.8, .1, abs(on.x) - A * high * .5); light *= 1. - .78 * name * (1. - m); } // the name stays readable
+        p = at; col = hue * light * .85; R = max((.62 + .75 * h.x * h.x) * -p.z / F, .010); return p.z < -1.5; }
+    if (q == 21u) { // the nebula
+        vec4 l = rnd(lot(i), 21u); float loose = smoothstep(.35, .75, l.y); vec3 go = vec3(t * .0045, t * .003, t * .004), r = root(i, q, k.p); r += threads(r, .030, 1.0, 0., go * .5) * (1. - loose); r = mix(r, k.p, .05 + .9 * loose) + (h.yzw - .5) * (.08 + 1.4 * loose); float s = fract(h.x + t * .035 * (.5 + l.z)); r = walk(r, .050, s * (3. + 8. * l.w * l.w), vec3(.1, .25, .1), go); p = r + normalize(vec3(r.xy, 4.)) * e.x * (1. + 5. * h.w);
+        float cloud = smoothstep(-.8, .9, bump(vec3(r.xy * .022 + .4, r.z * .02 + t * .002))), stroke = step(.86, l.x) * (1. - loose) * b.z; vec3 hue = mix(cold(), mix(cold(), vec3(.55, .16, 1.), .7), l.x); hue = mix(hue, mix(vec3(.55, .75, 1.25), dye(int(l.w * 6.)), .5), stroke * .7); col = hue * (b.y * cloud * (.16 + 1.15 * h.z * h.z) * 1.4 + stroke * 1.1) * smoothstep(0., .12, s) * smoothstep(1., .7, s) * (1. - .75 * c.z); R = max((.58 + .8 * h.w * h.w) * -p.z / F, .012); return true; }
+    if (q == 13u) { float s = fract(h.x + t * .02 * (.5 + h.y)); p += (h.yzw - .5) * vec3(6., 6., 6.) * (s - .5); p += normalize(p) * e.x * 6. * h.w; col = mix(mix(cold(), dye(int(h.y * 5.9)), step(.6, h.z)), pale(h), .3) * d.x * (.08 + .95 * h.w * h.w * h.w) * smoothstep(0., .1, s) * smoothstep(1., .9, s); R = (.70 + 1.5 * h.y * h.y * h.y) * -p.z / F; return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 3.) p0 = p; else if (went > (k.kind == 21u ? .05 : .16)) p0 = mix(p, p0, (k.kind == 21u ? .05 : .16) / went); grain(p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind != 11u && k.kind != 12u && u.fx[7].w > .02);
+}

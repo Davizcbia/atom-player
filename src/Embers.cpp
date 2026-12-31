@@ -1,4 +1,5 @@
 #include "Embers.h"
+#include "Probe.h"
 #include <QFile>
 #include <QFloat16>
 #include <algorithm>
@@ -17,7 +18,7 @@ QShader shader(const char* name)
     return f.open(QIODevice::ReadOnly) ? QShader::fromSerialized(f.readAll()) : QShader();
 }
 // A field without sources that repeats: waves of every size, each across its own direction. The larger, the stronger.
-std::vector<unsigned short> eddies()
+std::vector<unsigned> eddies()
 {
     std::mt19937 rng(11);
     std::uniform_real_distribution<float> uni(-1.f, 1.f);
@@ -48,8 +49,8 @@ std::vector<unsigned short> eddies()
     }
     for (float x : v) power += double(x) * x;
     const float k = float(1 / std::sqrt(power / (double(v.size()) * 3 / 4)));
-    std::vector<unsigned short> o(v.size());
-    for (size_t i = 0; i < v.size(); ++i) { const qfloat16 h = v[i] * k; std::memcpy(&o[i], &h, 2); }
+    std::vector<unsigned> o(v.size() / 4); // ten bits for each direction, -4 .. 4 (em_grain.glsl, eddyAt)
+    for (size_t i = 0; i < o.size(); ++i) for (int c = 0; c < 3; ++c) o[i] |= unsigned(std::clamp(std::lround(double(v[i * 4 + size_t(c)] * k) / 8 * 1023 + 511), 0l, 1023l)) << (c * 10);
     return o;
 }
 }
@@ -78,7 +79,7 @@ bool Embers::init(QRhi* rhi, QRhiBuffer* phoenix, QRhiTexture* pose, QRhiSampler
     if (!rhi->isFeatureSupported(QRhi::Compute)) { error = QStringLiteral("the graphics card has no compute shaders"); return false; }
     u_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 128));
     way_.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, kWay * 16));
-    eddy_.reset(rhi->newTexture(QRhiTexture::RGBA16F, kEddy, kEddy, kEddy, 1, QRhiTexture::ThreeDimensional));
+    eddy_.reset(rhi->newTexture(QRhiTexture::RGB10A2, kEddy, kEddy, kEddy, 1, QRhiTexture::ThreeDimensional));
     round_.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None, QRhiSampler::Repeat, QRhiSampler::Repeat, QRhiSampler::Repeat));
     linear_.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     if (!u_->create() || !way_->create() || !eddy_->create() || !round_->create() || !linear_->create()) { error = QStringLiteral("no room for the embers"); return false; }
@@ -88,7 +89,7 @@ bool Embers::init(QRhi* rhi, QRhiBuffer* phoenix, QRhiTexture* pose, QRhiSampler
 bool Embers::resize(const QSize& inner, QRhiTexture* deep)
 {
     using B = QRhiShaderResourceBinding;
-    inner_ = inner; ready_ = false; airP_.reset();
+    inner_ = inner; ready_ = false; airP_.reset(); airFlat_.reset();
     pic_ = inner.height() > 1440 ? QSize(inner.width() * 1440 / inner.height(), 1440) : inner;
     sum_.reset(rhi_->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, quint32(pic_.width() * pic_.height()) * 12));
     picture_.reset(rhi_->newTexture(QRhiTexture::RGBA16F, pic_, 1, QRhiTexture::UsedWithLoadStore | QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
@@ -116,20 +117,23 @@ bool Embers::resize(const QSize& inner, QRhiTexture* deep)
     return airSrb_->create();
 }
 
-bool Embers::prepare(QRhiRenderPassDescriptor* pass, int samples)
+bool Embers::prepare(QRhiRenderPassDescriptor* pass, int samples, QRhiRenderPassDescriptor* flat)
 {
     if (airP_) return true;
-    airP_.reset(rhi_->newGraphicsPipeline());
-    airP_->setShaderStages({{QRhiShaderStage::Vertex, shader("full.vert")}, {QRhiShaderStage::Fragment, shader("em_air.frag")}});
+    auto one = [&](Own<QRhiGraphicsPipeline>& p, QRhiRenderPassDescriptor* to, int n) {
+    p.reset(rhi_->newGraphicsPipeline());
+    p->setShaderStages({{QRhiShaderStage::Vertex, shader("full.vert")}, {QRhiShaderStage::Fragment, shader("em_air.frag")}});
     QRhiGraphicsPipeline::TargetBlend lay;
     lay.enable = true;
     lay.srcColor = lay.srcAlpha = QRhiGraphicsPipeline::One; lay.dstColor = lay.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
-    airP_->setTargetBlends({lay});
-    airP_->setSampleCount(samples);
-    airP_->setShaderResourceBindings(airSrb_.get());
-    airP_->setRenderPassDescriptor(pass);
-    if (!airP_->create()) { error = QStringLiteral("the shader em_air failed"); airP_.reset(); return false; }
+    p->setTargetBlends({lay});
+    p->setSampleCount(n);
+    p->setShaderResourceBindings(airSrb_.get());
+    p->setRenderPassDescriptor(to);
+    if (!p->create()) { error = QStringLiteral("the shader em_air failed"); p.reset(); return false; }
     return true;
+    };
+    return one(airP_, pass, samples) && (!flat || one(airFlat_, flat, 1));
 }
 
 void Embers::run(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double t, bool fire)
@@ -141,12 +145,17 @@ void Embers::run(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double t, b
     if (fire && eddies_.valid()) {
         const auto e = eddies_.get();
         std::vector<QRhiTextureUploadEntry> slices;
-        const quint32 one = kEddy * kEddy * 8;
-        for (int z = 0; z < kEddy; ++z) { QRhiTextureSubresourceUploadDescription d(reinterpret_cast<const char*>(e.data()) + size_t(z) * one, one); d.setDataStride(kEddy * 8); slices.push_back({z, 0, d}); }
+        const quint32 one = kEddy * kEddy * 4;
+        for (int z = 0; z < kEddy; ++z) { QRhiTextureSubresourceUploadDescription d(reinterpret_cast<const char*>(e.data()) + size_t(z) * one, one); d.setDataStride(kEddy * 4); slices.push_back({z, 0, d}); }
         QRhiTextureUploadDescription d; d.setEntries(slices.begin(), slices.end());
         u->uploadTexture(eddy_.get(), d);
     }
-    const auto v = at(t);
+    auto v = at(t);
+    // While it flies far off the fire is silk: fine, close and bright, with few grains one sees by themselves (laid beside the recording at the same size, 2026-12-28:
+    // ours was coarse, thin and dull there). Close by it stays as it was.
+    auto up = [&](double a, double b) { const double x = std::clamp((t - a) / (b - a), 0.0, 1.0); return x * x * (3 - 2 * x); };
+    const double silk = std::clamp(up(12, 15) * (1 - up(37, 38.6)) + up(65, 66.5) * (1 - up(112, 113.2)) + up(134.5, 137) * (1 - up(229, 230.4)) + up(235, 237), 0.0, 1.0);
+    v[Amount] *= float(1 + 0.65 * silk); v[Haze] *= float(1 + 0.45 * silk);
     static const QByteArray trial = qgetenv("ATOM_SHARE"); if (!trial.isEmpty()) share = trial.toFloat();
     static const double sparks = qEnvironmentVariableIsSet("ATOM_SPARKS") ? qgetenv("ATOM_SPARKS").toDouble() : .10; // of so many grains one sees each by itself, the others are the haze between them
     const quint32 many = quint32(double(kGrains) * std::clamp(share, 0.05f, 1.f)) / 256 * 256;
@@ -154,7 +163,7 @@ void Embers::run(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double t, b
     const double light = v[Amount] * 0.21 / (double(many) * 3.14159 * v[Grain] * v[Grain]) * 1.0;
     const float d[32] = {
         float(pic_.width()), float(pic_.height()), float(many), float(light),
-        float((std::floor(t * 60) + 1) / 60), v[Amount], float(std::min(.5, sparks * std::pow(v[Amount] / 3, .7) / (double(many) / kGrains))), float(double(pic_.height()) / inner_.height()),
+        float((std::floor(t * 60) + 1) / 60), v[Amount], float(std::min(.5, sparks * (1 - .62 * silk) * std::pow(v[Amount] / 3, .7) / (double(many) / kGrains))), float(double(pic_.height()) / inner_.height()),
         v[Faces], v[Tips], v[Tail], v[Loose], v[Broad], v[Fine], 1 / std::max(.05f, v[Size]), v[Drag],
         v[Take], v[Throw], v[Rise], 0, v[Short], v[Long], v[Grain], v[Uneven],
         v[Heat], v[Veil], v[From], v[Flicker], v[Wild], v[Blur], v[Swirl], v[Haze]};
@@ -165,8 +174,10 @@ void Embers::run(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double t, b
     cb->setComputePipeline(starC_.get()); cb->setShaderResources(starSrb_.get()); cb->dispatch(int(kStars / 256), 1, 1);
     cb->setComputePipeline(nightC_.get()); cb->setShaderResources(nightSrb_.get()); cb->dispatch(wide, high, 1);
     if (!fire) { cb->endComputePass(); return; }
-    cb->setComputePipeline(wayC_.get()); cb->setShaderResources(waySrb_.get()); cb->dispatch((kWay + 127) / 128, 1, 1);
-    cb->setComputePipeline(moveC_.get()); cb->setShaderResources(moveSrb_.get()); cb->dispatch(int(many / 256), 1, 1);
+    auto step = [&](const char* n) { if (Probe::on()) { cb->endComputePass(); Probe::at(rhi_, cb, n); cb->beginComputePass(); } };
+    step("stars");
+    cb->setComputePipeline(wayC_.get()); cb->setShaderResources(waySrb_.get()); cb->dispatch((kWay + 127) / 128, 1, 1); step("way");
+    cb->setComputePipeline(moveC_.get()); cb->setShaderResources(moveSrb_.get()); cb->dispatch(int(many / 256), 1, 1); step("grains");
     cb->setComputePipeline(sumC_.get()); cb->setShaderResources(sumSrb_.get()); cb->dispatch(wide, high, 1);
     u = rhi_->nextResourceUpdateBatch();
     u->generateMips(picture_.get()); // the haze between the grains
@@ -174,10 +185,11 @@ void Embers::run(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double t, b
     ready_ = true;
 }
 
-void Embers::draw(QRhiCommandBuffer* cb)
+void Embers::draw(QRhiCommandBuffer* cb, bool flat)
 {
-    if (!ready_ || !airP_) return;
-    cb->setGraphicsPipeline(airP_.get());
+    QRhiGraphicsPipeline* p = flat ? airFlat_.get() : airP_.get();
+    if (!ready_ || !p) return;
+    cb->setGraphicsPipeline(p);
     cb->setShaderResources(airSrb_.get());
     cb->draw(3);
 }

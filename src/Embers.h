@@ -22,8 +22,8 @@ public:
     bool resize(const QSize& inner, QRhiTexture* deep); // deep: how far away the bird is
     void run(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double t, bool fire); // works out the stars and, if there is fire, the embers
     QRhiTexture* stars() const { return night_.get(); }
-    bool prepare(QRhiRenderPassDescriptor* pass, int samples);              // for draw()
-    void draw(QRhiCommandBuffer* cb);
+    bool prepare(QRhiRenderPassDescriptor* pass, int samples, QRhiRenderPassDescriptor* flat = nullptr);              // for draw()
+    void draw(QRhiCommandBuffer* cb, bool flat = false);
     bool waits = false; // pictures for checking: wait for the eddies
     QString error;
 
@@ -35,12 +35,12 @@ private:
     QRhiTexture *pose_ = nullptr;
     QRhiSampler* near_ = nullptr;
     QSize inner_, pic_;
-    std::future<std::vector<unsigned short>> eddies_;
+    std::future<std::vector<unsigned>> eddies_;
     Own<QRhiBuffer> u_, way_, sum_;
     Own<QRhiTexture> eddy_, picture_, night_;
     Own<QRhiSampler> round_, linear_;
     Own<QRhiShaderResourceBindings> waySrb_, moveSrb_, sumSrb_, airSrb_, starSrb_, nightSrb_;
     Own<QRhiComputePipeline> wayC_, moveC_, sumC_, starC_, nightC_;
-    Own<QRhiGraphicsPipeline> airP_;
+    Own<QRhiGraphicsPipeline> airP_, airFlat_;
     bool ready_ = false, asked_ = false;
 };

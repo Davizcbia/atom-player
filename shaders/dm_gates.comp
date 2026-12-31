@@ -1,0 +1,40 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// Gates of light: one behind the other without end, and we go through them. What is solid light is in dm_solid.frag (kinds 30 to 33); here the grains along their edges, those that
+// lie on the floor and drift between them, and the boards with the name.
+// fx 0, 1: the light of the seven gates, near to far; 1.w how white they are | 2: the floor, how fast time runs in the grains, the air, gushes | 3: the boards, the gates' edges, who is at the end (dm_solid.frag), the dust's clock
+// 4: thrown outwards, the slanting sheets of light, the windows, - | 6: how far we have come since the last gate
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+const float D = 8.5, G0 = -4.9;
+vec3 pale(vec4 h) { return u.tone[3].rgb * (.80 + .3 * h.x) + vec3(-.04, .13, -.06) * h.y + .20 * (vec3(h.y, h.z, h.w) - .5); }
+float gateLight(float n, int w) { vec4 a = u.fx[w], b = u.fx[w + 1]; int k = int(clamp(n, 0., 6.)); return k < 4 ? a[k] : b[k - 4]; }
+float sideLight(float x, int w) { return mix(u.fx[w + 6].y, u.fx[w + 6].z, smoothstep(-3., 3., x)); }
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
+{
+    vec4 b = u.fx[w + 1], c = u.fx[w + 2], d = u.fx[w + 3], e = u.fx[w + 4]; float go = u.fx[w + 6].x; p = k.p; R = .02; col = vec3(0); uint q = k.kind; vec3 red = u.tone[0].rgb, orange = u.tone[1].rgb, hot = u.tone[2].rgb; float t = c.y;
+    vec3 fire = mix(mix(red, orange, .35 + .65 * h.x), hot, .9 * h.y * h.y * h.y); float W = b.w;
+    if (q == 10u) { // along the gates' edges; k.p.z: which gate
+        float n = k.p.z; p.z = -(n + 1.) * D + go - .3 * h.x; float lit = gateLight(n, w) * sideLight(k.p.x, w); p += (h.yzw - .5) * (.25 + 2.2 * h.x * h.x * h.x) + fold(p, .06, .25 + .3 * c.w, vec3(0, t * .006, 0)); p.y -= .4 * fract(h.w + t * .03); col = mix(fire, pale(h), max(W * .22, step(.72, h.z) * .7)) * d.y * (.40 + 1.2 * lit) * (.12 + 1.5 * h.y * h.y * h.y); R = (.80 + 1.0 * h.w * h.w) * max(-p.z, 2.) / F; R = max(R, .012); return true; }
+    if (q == 18u) { // rows of dots between the gates: the tunnel itself; light runs up them on both sides; with the drop they swing like water
+        float n = k.p.z; p.z = -(n + 1.) * D + go; if (p.z > -2.2) return false; float f = fract(n), lit = mix(gateLight(floor(n), w), gateLight(min(floor(n) + 1., 6.), w), f) * sideLight(k.p.x, w), up = 1. - abs(k.own * 2. - 1.), run = pow(.5 + .5 * cos(up * 9. - t * 2.4 + n * 1.3), 6.); float wave = c.w * .16 + e.x * 1.4; vec2 out1 = normalize(p.xy + vec2(0, 2.)); p.xy += out1 * wave * sin(k.own * 31. + t * 5. + n * 2.);
+        p += (h.yzw - .5) * .04; col = mix(mix(fire, hot, .6), pale(h), .55 + .35 * W) * k.tone * (.14 + .55 * run * (.4 + lit) + 1.05 * lit) * d.y * smoothstep(2.2, 7., -p.z); R = max(.030, .95 * -p.z / F); return true; }
+    if (q == 14u) { // the floor: rows of grains, and drifts blown up over them
+        float s = fract(k.p.z + go / (7. * D)); p = vec3(k.p.x, G0, -mix(7. * D, .8, s)); float hill = bump(vec3(p.x * .035, (p.z - go) * .02, t * .006)); p.y += .10 + .55 * smoothstep(.3, 1.6, hill) * (.3 + h.x) + .06 * h.y; p.x += .5 * sin(p.z * .2 + h.z * 6.) * h.w * .3; float n = -p.z / D - 1.; col = mix(fire, pale(h), W * .16) * c.x * (.16 + .8 * smoothstep(.2, 1.5, hill) + .35 * gateLight(n, w)) * (.12 + 1.7 * h.w * h.w * h.w) * smoothstep(0., .1, s); R = (.62 + .95 * h.z * h.z) * max(-p.z, 3.) / F; R = max(R, .010); return true; }
+    if (q == 13u) { // in the air and along the walls
+        float s = fract(k.p.z + go / (7. * D) + t * .004 * h.x); vec4 g = rnd(i, 8u); bool wall = k.tone < .55; float side = g.x < .5 ? -1. : 1.; p = vec3(wall ? side * (9.6 + 2.6 * pow(g.y, 3.)) : (g.x - .5) * 20., G0 + 13.5 * g.z, -mix(7. * D, .8, s)); p += stir(p * vec3(1, 1, .4), .030, vec3(t * .004)) * 1.6; if (e.x > 0.) p.xy += normalize(p.xy + .01) * e.x * (1. + 5. * h.w);
+        float n = -p.z / D - 1.; col = mix(fire, pale(h), max(W * .16, .8 * step(.86, h.z))) * c.z * (.40 + .7 * gateLight(n, w)) * (.08 + 1.7 * h.w * h.w * h.w) * smoothstep(0., .1, s); R = (.72 + 1.3 * h.y * h.y * h.y) * max(-p.z, 3.) / F; return true; }
+    if (q == 15u) { // gushes that turn between the gates
+        if (c.w < .003) return false; uint l = lot(i), j = l % 9u; vec4 o = rnd(l, 21u), g = rnd(j, 33u); float turn = t * .060 * (.8 + .4 * g.y) + g.x; vec4 v = rnd(j + 97u * uint(floor(turn)), 34u); float head = fract(turn) * 1.7, s = head - .75 * pow(h.x, 1.4); if (s < 0. || s > 1.) return false; float side = (j & 1u) == 0u ? 1. : -1.;
+        vec3 at = vec3(side * (1. + 5. * v.x), G0 + .3 + 3. * v.y * v.y, -40. + 18. * v.z) + (o.xyz - .5) * vec3(1.6) + (h.yzw - .5) * .2; p = walk(at, .040, s * (10. + 9. * v.w), normalize(vec3(side * (v.z - .45) * 1.2, .15 + .5 * v.x, .9)) * .9, g.xyz + t * .003); p += (h.yzw - .5) * (.12 + 2.2 * s * s * h.w); col = mix(fire, pale(h), W * .22) * c.w * (.10 + 1.5 * h.z * h.z * h.z) * smoothstep(0., .07, s) * smoothstep(1., .7, s); R = .020 + .012 * h.w * h.w; return true; }
+    if (q == 8u || q == 12u) { // the boards, one pair before every second gate
+        if (d.x < .003) return false; float A = max(u.more.z, .3), n = floor(h.x * 3.) * 2. + 1., side = h.y > .5 ? -1. : 1., run = 6.2, high = min(mix(2.4, 1.45, smoothstep(1.2, 4., A)), run * .94 / A), v = q == 12u ? .5 + k.p.x * high / run : k.p.x, y = k.p.y; if (q == 8u && k.tone > .9 && written(vec2((v - .5) * run / high, y)) > .25) return false; float z = -(n + 1.) * D + go; vec3 inner = vec3(side * 8.0, G0 + .3, z - 1.), outer = vec3(side * 9.0, G0 + .3, z + 5.2); p = side > 0. ? mix(inner, outer, v) : mix(outer, inner, v); p.y += y * high; if (p.z > -2.5) return false;
+        if (q == 8u && k.tone < .9) p += (h.yzw - .5) * .4; col = pale(h) * d.x * (q == 12u ? .34 : k.tone * .62 * (.12 + .75 * h.z * h.z)) * (.5 + .6 * gateLight(n, w)) * smoothstep(-2.5, -7., p.z); R = max(.009, (q == 12u ? .62 : .70) * -p.z / F); return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.5) p0 = p; grain(p0, p, R, max(c, 0.) * u.more.w, h.w, false);
+}

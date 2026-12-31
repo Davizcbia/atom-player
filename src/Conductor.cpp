@@ -43,6 +43,21 @@ const char* sceneName(Scene s)
     case Scene::Shell: return "shell";
     case Scene::Field: return "field";
     case Scene::Arcs: return "arcs";
+    case Scene::Gate: return "gate";
+    case Scene::Vault: return "vault";
+    case Scene::Giant: return "giant";
+    case Scene::Bolt: return "bolt";
+    case Scene::Pillars: return "pillars";
+    case Scene::Cocoon: return "cocoon";
+    case Scene::Gates: return "gates";
+    case Scene::Crater: return "crater";
+    case Scene::Silk: return "silk";
+    case Scene::Lantern: return "lantern";
+    case Scene::Planets: return "planets";
+    case Scene::Neon: return "neon";
+    case Scene::Nave: return "nave";
+    case Scene::Fire: return "fire";
+    case Scene::Portal: return "portal";
     }
     return "";
 }
@@ -54,10 +69,10 @@ const std::vector<Scene>& placesOf(Kind k)
 {
     using S = Scene;
     static const std::vector<Scene> all[4] = {
-        {S::Shatter, S::Shell, S::Rope, S::Warp, S::Field, S::Current, S::Speakers, S::Screens, S::Halo, S::Nodes, S::Feathers, S::Arch, S::Aurora, S::Orbs, S::Hole, S::Threads, S::Lamps, S::Burst, S::Plumes, S::Eye, S::Galaxy, S::Bowl, S::Beams, S::Mark, S::Rings, S::Nebula, S::Strings, S::Land, S::Dome, S::Sand, S::Stars},
-        {S::Arch, S::Field, S::Nodes, S::Halo, S::Shell, S::Feathers, S::Lamps, S::Rope, S::Screens, S::Warp, S::Current, S::Aurora, S::Orbs, S::Burst, S::Dome, S::Galaxy, S::Rings, S::Beams, S::Hole, S::Land, S::Speakers, S::Eye, S::Mark, S::Strings, S::Stars, S::Bowl, S::Confetti, S::Shatter, S::Threads},
-        {S::Feathers, S::Arcs, S::Galaxy, S::Aurora, S::Nodes, S::Nebula, S::Field, S::Land, S::Screens, S::Dome, S::Burst, S::Orbs, S::Hole, S::Fountain, S::Stars, S::Bowl, S::Mark, S::Confetti, S::Plumes, S::Sand, S::Eye},
-        {S::Bowl, S::Shell, S::Feathers, S::Arcs, S::Galaxy, S::Nodes, S::Field, S::Lamps, S::Rope, S::Aurora, S::Current, S::Screens, S::Halo, S::Fountain, S::Orbs, S::Burst, S::Warp, S::Hole, S::Strings, S::Dome, S::Beams, S::Mark, S::Confetti, S::Land, S::Threads, S::Nebula, S::Rings, S::Plumes, S::Shatter, S::Sand, S::Stars}};
+        {S::Gate, S::Shatter, S::Portal, S::Shell, S::Fire, S::Rope, S::Pillars, S::Lantern, S::Warp, S::Vault, S::Field, S::Bolt, S::Nave, S::Crater, S::Silk, S::Planets, S::Cocoon, S::Giant, S::Current, S::Speakers, S::Screens, S::Halo, S::Nodes, S::Feathers, S::Arch, S::Aurora, S::Hole, S::Threads, S::Burst, S::Plumes, S::Eye, S::Galaxy, S::Beams, S::Nebula, S::Land, S::Dome, S::Sand, S::Stars},
+        {S::Lantern, S::Arch, S::Portal, S::Field, S::Vault, S::Silk, S::Nave, S::Gate, S::Nodes, S::Planets, S::Crater, S::Pillars, S::Fire, S::Halo, S::Bolt, S::Shell, S::Cocoon, S::Feathers, S::Giant, S::Rope, S::Screens, S::Warp, S::Current, S::Aurora, S::Burst, S::Dome, S::Galaxy, S::Beams, S::Hole, S::Land, S::Speakers, S::Eye, S::Stars, S::Confetti, S::Shatter, S::Threads},
+        {S::Crater, S::Feathers, S::Nave, S::Planets, S::Cocoon, S::Silk, S::Giant, S::Arcs, S::Lantern, S::Pillars, S::Galaxy, S::Aurora, S::Bolt, S::Nodes, S::Nebula, S::Vault, S::Field, S::Land, S::Screens, S::Dome, S::Burst, S::Hole, S::Fountain, S::Stars, S::Confetti, S::Plumes, S::Sand, S::Eye},
+        {S::Portal, S::Silk, S::Planets, S::Cocoon, S::Shell, S::Lantern, S::Crater, S::Bolt, S::Nave, S::Giant, S::Fire, S::Feathers, S::Pillars, S::Arcs, S::Vault, S::Galaxy, S::Nodes, S::Gate, S::Field, S::Rope, S::Aurora, S::Current, S::Screens, S::Halo, S::Fountain, S::Burst, S::Warp, S::Hole, S::Dome, S::Beams, S::Confetti, S::Land, S::Threads, S::Nebula, S::Plumes, S::Shatter, S::Sand, S::Stars}};
     return all[int(k)];
 }
 // How each of them moves. accent: how strong the flashes are; duck: how dark it goes after one; fade: how slowly one fades;
@@ -65,7 +80,7 @@ const std::vector<Scene>& placesOf(Kind k)
 struct Manner { float accent, duck, fade; double stay, most; bool cuts; float sway; };
 const Manner& mannerOf(Kind k)
 {
-    static const Manner all[4] = {{1.f, 1.f, 1.f, 16, 30, true, 1.f}, {0.9f, 0.65f, 1.1f, 16, 32, true, 0.9f}, {0.4f, 0.f, 2.6f, 24, 50, false, 0.7f}, {0.75f, 0.35f, 1.6f, 18, 36, true, 0.85f}};
+    static const Manner all[4] = {{1.f, 1.f, 1.f, 24, 50, true, 1.f}, {0.9f, 0.65f, 1.1f, 24, 50, true, 0.9f}, {0.4f, 0.f, 2.6f, 30, 60, false, 0.7f}, {0.75f, 0.35f, 1.6f, 24, 50, true, 0.85f}};
     return all[int(k)];
 }
 bool canMelt(Scene s) { return s == Scene::Arch || s == Scene::Dome || s == Scene::Speakers || s == Scene::Rings || s == Scene::Land; }
@@ -150,7 +165,7 @@ void Conductor::next(int by)
     int k = int(scene_);
     for (int i = 0; i < kScenes; ++i) {
         k = (k + (by < 0 ? -1 : 1) + kScenes) % kScenes;
-        if (any ? may(Scene(k)) : (!shelved(Scene(k)) && Scene(k) != Scene::Mark || logo_)) break;
+        if (any ? may(Scene(k)) : !shelved(Scene(k))) break;
     }
     if (forced_ >= 0) { force(k); return; } // held: the next one is held
     age_ = 0;
@@ -282,6 +297,12 @@ void Conductor::enter(Scene s)
     if (s == Scene::Arcs) { std::fill(std::begin(pulseAge_), std::end(pulseAge_), 99.0); pulses_ = 0; }
     if (s == Scene::Shell || s == Scene::Field || s == Scene::Arcs) { sinceDrum_ = 9; between_ = 0; }
     if (s == Scene::Current) { sinceStroke_ = 9; charge_[0] = charge_[1] = 0; strokeDue_ = false; }
+    if (const int w = domeOf(s)) { // out of the black, or with the drop, it is there at once; else it comes up over what was there
+        const bool drop = sinceDrop_ < 0.1 && drops_ > 0;
+        domeSwift_ = drop || (cut_ >= 0 && black_ > 0.6f) ? 0.02 : 0.45;
+        director_.enter(w, drop);
+        if (domeIn_ < 0.02f || domeSwift_ < 0.1) look.dome = w;
+    }
     phrase_ = std::round(pos_);
     if (s == Scene::Screens) wall_.begin(sinceDrop_ < 0.1 && drops_ > 0);
     sand_ = 0;
@@ -300,7 +321,8 @@ void Conductor::newSong(int logos, int genre, bool clear)
     listened_ = 0;
     if (genre >= 0 && forcedKind_ < 0) kind_ = Kind(genre);
     logo_ = hasLogo;
-    intro_ = hasLogo && forced_ < 0 && may(Scene::Mark) ? 0 : 99;
+    intro_ = forced_ < 0 && opens() ? 0 : 99;
+    part_ = partDrop_ = false;
     if (forced_ >= 0 && scene_ != Scene(forced_)) enter(Scene(forced_));
     apart_ = 0;
     opened_ = false;
@@ -319,8 +341,33 @@ void Conductor::setSubject(const QVector3D& centre, const QVector3D& reach, floa
     wall_.setSubject(0.5f + 0.5f * centre.x() / std::max(0.1f, aspect), top + (middle - top) * 0.55f, std::clamp(half * 0.85f, 0.17f, 0.33f));
 }
 
+// The places after the Sphere shows: which one is to be seen, and how far it is there. From one to another it goes through black (cut_) or at once with a drop.
+void Conductor::dome(double dt, const Features& f)
+{
+    int here = egg_ ? 0 : domeOf(scene_);
+    if (here && !domeReady_) { here = 0; domeLate_ = true; } // asked for by hand before it is made: the cover stands there until then
+    else if (domeLate_) { domeLate_ = false; if (here) director_.enter(here, false); }
+    if (here && look.dome != here) { if (domeIn_ > 0.02f && domeSwift_ > 0.1) domeIn_ = towards(domeIn_, 0, dt, 0.10); else look.dome = here; }
+    if (look.dome == here || !here) domeIn_ = here ? std::min(1.f, domeIn_ + float(dt / domeSwift_)) : cut_ >= 0 && black_ > 0.9f ? 0.f : std::max(0.f, domeIn_ - float(dt / 0.7));
+    if (!here && domeIn_ <= 0) look.dome = 0;
+    if (here) {
+        DomeDirector::Moment m;
+        m.dt = dt; m.beat = pos_; m.hit = f.hit; m.kick = f.kick; m.snare = f.snare; m.sure = f.sure; m.bass = f.bass; m.mid = f.mid; m.high = f.high;
+        m.loud = fast_; m.slow = slow_ * (1 - 0.4f * calm_); m.build = build_; m.dark = dark_; m.dropped = domeDrop_; m.gentle = kind_ == Kind::Soft;
+        m.fade = 1 - black_; m.yaw = userYaw_; m.pitch = userPitch_; m.zoom = userZoom_;
+        const float p[3][3] = {{cover_[0].x(), cover_[0].y(), cover_[0].z()}, {cover_[1].x(), cover_[1].y(), cover_[1].z()}, {cover_[2].x(), cover_[2].y(), cover_[2].z()}};
+        director_.colours(p);
+        director_.step(m);
+    }
+    domeDrop_ = false;
+    const float x = domeIn_;
+    look.domeOn = look.dome ? x * x * (3 - 2 * x) : 0.f;
+    look.domeShot = &director_.shot;
+}
+
 void Conductor::drop()
 {
+    domeDrop_ = true;
     intro_ = 99;
     cut_ = -1;
     ready_ = false;
@@ -342,10 +389,16 @@ void Conductor::drop()
     ++palette_;
     hits_ = 0;
     // Another place, unless this one has only just come: then it goes off where it stands.
-    const bool stays = isBig(scene_) && scene_ != Scene::Mark && age_ < (scene_ == Scene::Screens ? 22 : 10); // the screens need longer to unfold
+    const bool stays = isBig(scene_) && scene_ != Scene::Mark && (age_ < (scene_ == Scene::Screens ? 22 : domeOf(scene_) ? 45 : 10) || (part_ && partDrop_)); // the screens need longer to unfold; and a stroke in the middle of a drop is not another one
     if (scene_ == Scene::Screens && (stays || forced_ >= 0)) wall_.drop();
+    if (!part_ || !partDrop_) partFor_ = 0;
+    part_ = partDrop_ = true;
+    partRest_ = 0;
+    calmFor_ = 0; // a long break before it counted on, and ten seconds into the drop the place was taken for a quiet one and left (2026-12-28)
     if (egg_) eggHeard_ = true; // the easter egg goes by its own clock (running)
-    if (forced_ < 0 && !egg_ && !stays && anyPlace()) { if (isBig(scene_)) another(); enter(heavyOne()); }
+    if (forced_ < 0 && !egg_ && !stays && anyPlace()) { if (isBig(scene_)) another(); enter(heavyOne());
+        if (const int shape = shapeOf(scene_)) { look.shape = shape; look.world = grows(scene_) ? 0.15f : 0.45f; look.worldAge = 0; look.own = std::max(look.own, 0.6f); } // there with the stroke (it used to be dark for most of a second first)
+    }
     if (scene_ == Scene::Feathers) ringNow_ = true;
     if (scene_ == Scene::Rope) { curled_ = false; curl_ = 0; ropeBeats_ = 0; sinceTorn_ = 9; }
     if (scene_ == Scene::Galaxy) { twinsOut_ = twinsLoud_ = true; twinsClock_ = look.shape == 23 && look.world > 0.5f ? 0 : -0.25; sinceLit_ = 0; } // they go off with it
@@ -899,8 +952,16 @@ void Conductor::field(double dt, const Features& f, bool cuts)
     look.field[1] = float(waves_ % 997);
     look.field[2] = cuts ? 0.03f : 0.10f;
     look.field[3] = way == 0 ? 2.f : way == 1 ? 0.f : 1.f;
+    // With a beat it has to be brightest when the drum is heard: it runs out to where it covers most within 0.07 s and takes the rest of its time to
+    // go. (Evenly, it was brightest 0.25 s after the kick in the tunnel, half a beat late at 124 a minute, and 0.15 s in the others; 2026-12-28.)
+    const float most = way == 0 ? 0.83f : 0.50f, rise = 0.07f;
+    auto along = [&](float a) {
+        if (last > 0.5f) return a / last; // slow music, or none: it swells
+        if (a < rise) { const float r = 1 - a / rise; return most * (1 - r * r); }
+        return most + (1.3f - most) * (a - rise) / (1.3f * last - rise);
+    };
     for (int k = 0; k < 2; ++k) {
-        look.node[k][0] = float(std::min(waveAge_[k] / last, 9.0));
+        look.node[k][0] = std::min(along(float(waveAge_[k])), 9.f);
         look.node[k][1] = waveHard_[k];
         look.node[k][2] = float(waveTint_[k]);
         look.node[k][3] = waveSide_[k];
@@ -979,10 +1040,18 @@ void Conductor::step(double dt, const Features& heard)
     }
 
     const float enough = gentle ? 0.55f : 0.66f; // how loud it is when a place may come
+    // A loud part, from its drop (or from when it has been loud for a while) until the bass has been gone, or a build has gone on, for longer than a fill
+    // takes. Nothing changes while it lasts: a drop is 25 to 60 s long, and to be taken out of it halfway was what felt wrong.
+    if (!part_ && loudFor_ > 5 && pulse_ > 0.45f && build_ < 0.2f) { part_ = true; partDrop_ = false; partFor_ = partRest_ = 0; }
+    if (part_) {
+        partFor_ += dt;
+        partRest_ = pulse_ < 0.45f || slow_ < 0.45f || build_ > 0.35f || dark_ ? partRest_ + dt : std::max(0.0, partRest_ - 2 * dt);
+        if (partRest_ > 2.6) part_ = partDrop_ = false;
+    }
     if (scene_ == Scene::Mark && !logo_) enter(Scene::Form); // asked for the mark, and there is none
     if (forced_ < 0 && !dark_ && !egg_) {
         const bool isHeavy = isBig(scene_), places = anyPlace(), quiet = may(Scene::Form) || may(Scene::Drift) || !places;
-        if (intro_ < 6 && may(Scene::Mark)) { // the show opens with the artist's mark, which then comes apart
+        if (intro_ < 6 && opens()) { // the show opens with the artist's mark, which then comes apart
             intro_ += dt;
             if (scene_ != Scene::Mark) enter(Scene::Mark);
             opened_ = true;
@@ -997,7 +1066,7 @@ void Conductor::step(double dt, const Features& heard)
         calmFor_ = calm ? calmFor_ + dt : std::max(0.0, calmFor_ - 3 * dt);
         if (cut_ < 0) {
             if (isHeavy) {
-                if ((calmFor_ > 7 && age_ > 10 && quiet) || !places) { another(); enter(quietOne(false)); }
+                if ((calmFor_ > 7 && age_ > 10 && quiet && !part_) || !places) { another(); enter(quietOne(false)); }
             } else {
                 const bool low = slow_ < (scene_ == Scene::Form ? 0.46f : 0.36f);
                 if (!quiet || (places && !may(scene_) && quietOne(false) == scene_)) enter(heavyOne());
@@ -1008,12 +1077,13 @@ void Conductor::step(double dt, const Features& heard)
         }
         // Another place. Measured on the Sphere show: a place stays for a whole part of the song, and it changes in the
         // moment the bass is taken away: everything black for 1-3 s, and the new place is there with the next hit.
-        // So: not before 16 s, then at the first beat that is left out (or after 30 s, whatever the music does).
-        const bool gap = pulse_ < 0.45f;
-        const double stay = scene_ == Scene::Screens ? std::max(34.0, manner.stay) : manner.stay, most = scene_ == Scene::Screens ? 60 : manner.most;
-        if (isBig(scene_) && cut_ < 0 && places && (!may(scene_) || calmFor_ < 1.5) && (!may(scene_) || (age_ > stay && gap) || age_ > most || (hits_ >= 80 && age_ > stay && manner.cuts) || (scene_ == Scene::Sand && sand_ > 9))) {
-            hits_ = 0; another(); ++palette_;
-            next_ = heavyOne();
+        // So: never in a loud part (part_), only in one that will not end; else not before 24 s, then at the first beat that is left out (or after 50 s).
+        const bool gap = pulse_ < 0.45f, held = part_;
+        const double stay = scene_ == Scene::Screens || domeOf(scene_) ? std::max(34.0, manner.stay) : manner.stay, most = scene_ == Scene::Screens || domeOf(scene_) ? 60 : manner.most; // (one has to have time to look round there)
+        if (isBig(scene_) && cut_ < 0 && places && (!may(scene_) || calmFor_ < 1.5) && (!may(scene_) || (held ? partFor_ > 100 && age_ > 100 && gap : build_ < 0.2f && ((age_ > stay && gap) || age_ > most)) || (scene_ == Scene::Sand && sand_ > 9))) {
+            hits_ = 0;
+            if (!held || !may(scene_) || scene_ != Scene::Sand) { another(); ++palette_; } // the sand has run out in the middle of it: it begins again
+            next_ = held && may(scene_) && scene_ == Scene::Sand ? scene_ : heavyOne();
             if (next_ != scene_ || scene_ == Scene::Sand) {
                 cut_ = 0;
                 shown_ = false;
@@ -1133,6 +1203,7 @@ void Conductor::step(double dt, const Features& heard)
     look.threads = towards(look.threads, to.threads, dt, 0.15);
     // Another shape: the old one goes out, then the new one is put together.
     // Gently both ways (2026-12-20: it used to vanish in a tenth of a second with hard music and pop up again).
+    const bool wanted = world > 0; // it is a place that comes or goes on, though its world may be nothing for a moment
     if (const int shape = egg_ ? 33 : shapeOf(scene_); shape && shape != look.shape && world > 0) {
         world = 0;
         if (look.world < 0.02f || look.own < 0.3f) { look.shape = shape; look.worldAge = 0; }
@@ -1178,7 +1249,9 @@ void Conductor::step(double dt, const Features& heard)
         else lift = -scale * (top_ + foot_) / 2 * 0.8f;
     }
     // A cover without a clear subject: nobody stands in the places. The artist's mark hangs there instead, larger.
-    if (!clear_ && world > 0 && scene_ != Scene::Screens && scene_ != Scene::Mark && scene_ != Scene::Hole) { ghost = 1; sign = logo_ && !(scene_ == Scene::Rope && curl_ < 0.5f) ? 1.f : 0.f; }
+    // From one place to the next as well: else the shapes on the cover came up between them for a moment.
+    if (!clear_ && wanted && scene_ != Scene::Screens && scene_ != Scene::Mark && scene_ != Scene::Hole) { ghost = 1; sign = logo_ && !(scene_ == Scene::Rope && curl_ < 0.5f) ? 1.f : 0.f; }
+    if (!clear_ && (black_ > 0.7f || sinceDrop_ < 0.03) && ghost > look.ghost) { look.ghost = ghost; look.sign = sign; } // it is there when the light comes
     look.sign = towards(look.sign, sign, dt, 0.4);
     look.ghost = towards(look.ghost, ghost, dt, 0.12);
     look.aperture = towards(look.aperture, aperture, dt, 0.5);
@@ -1204,6 +1277,7 @@ void Conductor::step(double dt, const Features& heard)
     if (look.shape == 30) shell(dt, f, manner.cuts);
     if (look.shape == 31) field(dt, f, manner.cuts);
     if (look.shape == 32) arcs(dt, f, manner.cuts);
+    dome(dt, f);
     look.solid = look.shape == 18 ? look.world : 0.f;
     look.wall = &wall_;
     if (scene_ == Scene::Screens || look.solid > 0) wall_.step(dt, f.hit, f.bass, fast_, manner.cuts, std::min(1.f, bright_));

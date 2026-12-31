@@ -5,6 +5,7 @@
 #include <audioclient.h>
 #include <audioclientactivationparams.h>
 #include <audiopolicy.h>
+#include <endpointvolume.h>
 #include <mmdeviceapi.h>
 #include <tlhelp32.h>
 #include <wrl.h>
@@ -83,9 +84,10 @@ std::vector<Sounding> soundingPrograms(bool musicOnly)
         c->GetState(&state);
         s.active = state == AudioSessionStateActive;
         v->GetMasterVolume(&s.volume);
+        if (ComPtr<IAudioMeterInformation> loud; SUCCEEDED(c.As(&loud))) loud->GetPeakValue(&s.peak);
         std::wstring low = s.name;
         for (wchar_t& ch : low) ch = towlower(ch);
-        const bool music = !test.empty() ? low == test : playerOfExe(low) || (low == L"msedgewebview2.exe" && ofAmPlayer(pid)); // ATOM_EAR: only this program, for tests (the user may be listening to something)
+        const bool music = !test.empty() ? (L',' + test + L',').find(L',' + low + L',') != std::wstring::npos : playerOfExe(low) || (low == L"msedgewebview2.exe" && ofAmPlayer(pid)); // ATOM_EAR: only this program (or these, with commas between), for tests (the user may be listening to something)
         if (music || !musicOnly) out.push_back(s);
     }
     return out;
@@ -145,12 +147,20 @@ void Ear::run()
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     while (!quit_) {
+        // Several can be open at once, and an open one need not give any sound: AM Player plays through its own web page or through Apple's service, song by
+        // song, and always keeps one open itself to follow the beat. That one was taken, and kept, while the song came from the other (2026-12-28).
+        // So: the loudest, but none that was just listened to for nothing.
         unsigned long pid = 0;
-        for (const Sounding& s : soundingPrograms(true)) if (s.active) pid = s.pid;
+        float best = -1;
+        for (const Sounding& s : soundingPrograms(true)) if (s.active) {
+            const auto m = mute_.find(s.pid);
+            const float good = s.peak - (m != mute_.end() && GetTickCount64() - m->second < 8000 ? 10.f : 0.f) - (_wcsicmp(s.name.c_str(), L"amplayer.exe") ? 0.f : 1.f); // AM Player's own is the one that only listens
+            if (!pid || good > best) { pid = s.pid; best = good; }
+        }
         if (pid) listen(pid);
         else say(QStringLiteral("no music program is sounding"));
         { std::scoped_lock hold(lock_); now_ = {}; now_.level = 0; }
-        for (int i = 0; i < 10 && !quit_; ++i) Sleep(50);
+        for (int i = 0; i < (pid ? 1 : 10) && !quit_; ++i) Sleep(50);
     }
     CoUninitialize();
 }
@@ -187,6 +197,8 @@ bool Ear::listen(unsigned long pid)
     beats_.reset();
     std::vector<float> mono;
     int turns = 0;
+    static const float nothing = GetEnvironmentVariableW(L"ATOM_EAR", nullptr, 0) ? 1e-7f : 1e-4f; // tests play all but silently
+    ULONGLONG heardAt = GetTickCount64();
     while (!quit_) {
         Sleep(5);
         UINT32 next = 0;
@@ -199,7 +211,9 @@ bool Ear::listen(unsigned long pid)
             mono.assign(frames, 0.f);
             if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && data) {
                 const float* s = reinterpret_cast<const float*>(data);
-                for (UINT32 i = 0; i < frames; ++i) mono[i] = (s[i * 2] + s[i * 2 + 1]) * 0.5f;
+                float most = 0;
+                for (UINT32 i = 0; i < frames; ++i) { mono[i] = (s[i * 2] + s[i * 2 + 1]) * 0.5f; most = std::max(most, std::abs(mono[i])); }
+                if (most > nothing) { heardAt = GetTickCount64(); mute_.erase(pid); }
             }
             taker->ReleaseBuffer(frames);
             LARGE_INTEGER c, f;
@@ -210,10 +224,14 @@ bool Ear::listen(unsigned long pid)
             feed(mono.data(), int(frames), start); // the samples end here
         }
         if (FAILED(hr)) break;
-        if (++turns % 300 == 0) { // still the one that sounds?
+        if (++turns % 60 == 0 && GetTickCount64() - heardAt > 700) { // nothing for a while (a pause, or the next song comes from elsewhere): does another one sound?
             bool here = false, other = false;
-            for (const Sounding& s : soundingPrograms(true)) (s.pid == pid ? here : other) |= s.active;
-            if (!here && other) break;
+            for (const Sounding& s : soundingPrograms(true)) {
+                if (s.pid == pid) { here |= s.active; continue; }
+                const auto m = mute_.find(s.pid);
+                other |= s.active && s.peak > nothing && (m == mute_.end() || GetTickCount64() - m->second > 8000);
+            }
+            if (other) { if (here) mute_[pid] = GetTickCount64(); break; }
         }
     }
     client->Stop();

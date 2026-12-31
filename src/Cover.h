@@ -3,9 +3,11 @@
 #include <QImage>
 #include <QString>
 #include <QVector3D>
+#include <memory>
 #include <vector>
 
 class Depth;
+struct DomeDress; // Dome.h
 
 constexpr float kCameraDistance = 4.6f; // from here the particles show the cover exactly
 constexpr float kFovDegrees = 30.f;
@@ -37,7 +39,8 @@ struct CoverData {
     float area = 4;         // of the picture, in the scene's units
     QVector3D palette[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}; // its most telling colours (linear, full strength)
     bool mark = false;      // the program's own mark: a light wind goes on over its loose ends
-    int world = 0;          // the first so many particles are code 5
+    int world = 0;          // the first so many particles are code 5; kind 1.25: while no world is built, they are the rest of the cover, exactly as it is
+    float plain = 1;        // how bright the subject is in the whole cover, against how it is lit when it stands alone
     // The subject as a solid thing to run into, kField x kField points over the cover, 4 numbers each:
     // how far from its outline (below 0 inside; half the cover's height is 1), its front, its back, unused.
     std::vector<float> body;
@@ -45,6 +48,7 @@ struct CoverData {
     QVector3D centre, reach; // of the subject: its middle; half its width, its top, its foot
     std::vector<Logo> logos; // put in by main.cpp: the artists' own, shown in turn, or the lettering on the cover (Letters.h)
     Signs signs;
+    std::shared_ptr<DomeDress> dress; // for the places after the Sphere shows; put in by main.cpp
     QImage picture; // the cover itself, for the place where screens show it; put in by main.cpp
     bool realDepth = false, layered = false; // layered: somebody or something clearly stands in front
     QString note;

@@ -59,7 +59,7 @@ public:
 
 private:
     struct Known { std::array<float, kPlaces> grains{}; int smooth = 0, sharp = 0; qint64 used = 0; };
-    float least() const { return place_ == kPhoenix || place_ == kGoBack ? 360.f : kLeast; } // these two are made of their grains: before it loses more of them, other things go
+    float least() const { return place_ == kPhoenix || place_ == kGoBack || (place_ >= int(Scene::Gate) && place_ < kScenes) ? 360.f : kLeast; } // these two are made of their grains: before it loses more of them, other things go
     float cap() const { return std::min(wish_.most, most(place_)); }
     void less(bool now);
     std::map<QString, Known> known_;

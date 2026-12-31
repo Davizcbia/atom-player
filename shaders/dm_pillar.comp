@@ -1,0 +1,44 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The pillars: out of the dark they glow like iron, a lamp shines on who stands between them; dotted lines with the beat; then lightning creeps all over their stone.
+// fx 0: the lamp, how high the glowing slabs have risen, their light, the rush of far grains | 1: the pillars' dots, how white they are, lightning on them, its clock
+// 2: his lines, his grains, how red those are, - | 3: dust, the floor, gushes that fly between the pillars, the rush's clock | 4: a flash for each row, front to back | 5: thrown outwards, the dust's clock, -, -
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+const vec4 ROW[6] = vec4[6](vec4(0., 23.5, 2.05, 0.), vec4(4.25, 22., 1.15, 0.), vec4(7.3, 26., .95, 0.), vec4(8.55, 15.4, .85, 0.), vec4(7.0, 9.2, .75, 0.), vec4(12.2, 30., 1.3, 0.)); // where a pair stands, how far, half its width
+vec3 pale(vec4 h) { return u.tone[3].rgb * (.78 + .3 * h.x) + vec3(-.06, .14, -.42) * h.y * h.y + .22 * (vec3(h.y, h.z, h.w) - .5); }
+float rowLight(int r, vec4 e) { return r == 0 ? e.w : r == 1 ? e.w : r == 2 ? e.z : r == 3 ? e.y : r == 4 ? e.x : e.z; }
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
+{
+    vec4 a = u.fx[w], b = u.fx[w + 1], c = u.fx[w + 2], d = u.fx[w + 3], e = u.fx[w + 4], f = u.fx[w + 5]; float t = b.w; p = k.p; R = .02; col = vec3(0); uint q = k.kind; vec3 white = u.tone[3].rgb, red = u.tone[0].rgb, orange = u.tone[1].rgb, hot = u.tone[2].rgb;
+    if (q == 0u || q == 4u) { // who stands in the lamp's light
+        float S = u.tone[2].w * .74; p = vec3(k.p.x * S, -3.12 + (u.tone[3].w + 3.42) * .74 + k.p.y * S, -20.8 + k.p.z * (q == 0u ? .02 : 1.)); if (q == 0u && h.y > .62) return false;
+        if (q == 4u) { p += fold(p, .16, .05 + .10 * b.z, vec3(0, -t * .012, 0)); col = mix(pale(h) * .5, mix(red, orange, .15 + .6 * smoothstep(.45, 1., h.z)), c.z) * c.y * .75 * (.30 + .7 * h.w) * (.10 + 1.5 * k.own * k.own); R = .013 + .005 * h.x; col *= 1.5; }
+        else { col = mix(pale(h), mix(orange, hot, .5), c.z * .6) * c.x * k.tone * (.6 + .4 * sin(k.own * 600. + t)); R = .017; } if (f.x > 0.) p += normalize(vec3(p.xy + vec2(0, 2.), 3.) + (h.xyz - .5)) * f.x * (1. + 6. * h.w); return true; }
+    if (q == 10u) { // the stone's skin
+        int n = int(k.tone * 15. + .5), r = n >> 1; bool flank = (n & 1) == 1; float side = k.p.x < 0. ? -1. : 1.; vec4 o = rnd(lot(i), 21u); vec3 keep = flank ? vec3(.10, 1, 1) : vec3(1, 1, .10); float lit = rowLight(r, e), el = b.z;
+        if (el > .002) { float loose = smoothstep(.12, .50, o.y); vec3 go = vec3(t * .004, t * .009, t * .003), z = root(i, q, k.p); z = mix(k.p, z + threads(z, .11, .9, 0., go) * keep * (1. - loose), el * (1. - loose) * .95); float s = fract(h.y + t * .05 * (.6 + o.z)); vec3 v = walk(z, .10, s * el * (.8 + 3.6 * o.w * o.w * o.w), vec3(0, .15, 0), go); v += (textureLod(fa, v * .75 + go * 2., 0.).xyz * .07 + textureLod(fb, v * 2.1, 0.).xyz * .02) * el * (1. - loose); p = z + (v - z) * keep;
+            float bright = mix(1.1 * smoothstep(0., .1, s) * smoothstep(1., .7, s) * (.30 + 1.9 * step(.84, o.x)), .62 * step(.55, h.y), loose); col = vec3(bright * el); }
+        else p.y += .3 * sin(t * .2 + h.x * 6.);
+        if (r < 6 && !flank) { vec2 x = vec2(ROW[r].x * side, ROW[r].z); if (abs(p.x - x.x) > x.y + .02) return false; } if (p.y < -3.42) return false; // the stone has edges
+        float calm = (1. - .8 * el) * (.10 + .55 * h.z * h.z * h.z); vec3 ember = mix(red, orange, .25 + .7 * h.z), snow = pale(h); vec3 hue = mix(ember, snow, b.y); hue = mix(hue, mix(orange, hot, h.x), el * .55 * step(.78, o.z)); col = hue * (col * .42 * (.25 + .75 * h.w) * (.45 + .75 * lit) + calm * .95 * b.x * step(.74, h.y) * (.30 + lit)) * smoothstep(19., 7., p.y); R = (.80 + 1.05 * h.w * h.w) * -p.z / F; R = max(R, .015); if (f.x > 0.) p += vec3(side * h.y, h.x - .3, h.z) * f.x * 3.; return true; }
+    if (q == 11u) { // their edges, in dotted lines from which some have strayed
+        int r = int(k.tone * 15. + .5) >> 1; float s = fract(h.x + t * .012 * (.4 + h.y)); p.y += (s - .5) * .8; p += (h.yzw - .5) * vec3(.5, .2, .5) * h.w * h.w * h.w + fold(p, .09, .05 + .5 * b.z, vec3(0, t * .004, 0)); float lit = rowLight(r, e); p.x += sin((p.y + 3.4) * .43) * sin(u.more.x * 34. + float(r) * 2.) * lit * lit * .05; vec3 ember = mix(red, orange, .3 + .7 * h.z); col = mix(ember, pale(h), b.y) * b.x * (.35 + 1.1 * lit) * step(.42, h.x) * (.25 + 1.2 * h.z * h.z) * (1. - .55 * b.z) * 1.5 * smoothstep(19., 6.5, p.y); R = max((.78 + .85 * h.y * h.y) * -p.z / F, .014); return true; }
+    if (q == 16u) { // strings that hang before the pillars: every beat plucks some of them, light runs down them
+        float n = k.tone, T = u.more.x, lit = rowLight(int(n * 5.9), e), high = clamp((p.y + 3.4) / 13., 0., 1.); p.x += sin(high * 3.1416 * (2. + floor(n * 2.9))) * sin(T * 34. + n * 40.) * lit * lit * .085 + .03 * sin(T * .6 + p.y * .4 + n * 30.); p += (h.xyz - .5) * .02; float run = pow(.5 + .5 * cos(p.y * .75 + T * 3.1 + n * 50.), 10.); vec3 hue = mix(mix(red, orange, fract(n * 7.3)), pale(h), max(b.y * .8, step(.55, fract(n * 13.1)) * .9));
+        col = hue * b.x * (.10 + .80 * lit + .9 * run * (.3 + lit)) * (.35 + .9 * h.w * h.w) * step(.30, h.y) * .9; if (f.x > 0.) p.x += sign(p.x) * f.x * (2. + 3. * h.x); R = max(.0105, .70 * -p.z / F); return true; }
+    if (q == 12u) { p.y += .03 * sin(t * .8 + h.x * 40.); p += fold(p.xzy, .06, .4 * b.z, vec3(t * .003)).xzy * vec3(1, .1, 1); col = mix(mix(red, orange, h.z), pale(h), b.y) * d.y * (.12 + 1.0 * h.w * h.w * h.w); R = .012 + .014 * h.y * h.y; return true; }
+    if (q == 13u) { float s = fract(h.x + f.y * .012 * (.5 + h.y)); p += (h.yzw - .5) * vec3(5., 9., 5.) * (s - .5) + stir(p, .05, vec3(f.y * .003)) * .8; p += normalize(p + vec3(0, 1, 0)) * f.x * (1. + 3. * h.w); if (p.y < -3.4) return false; float big = step(.80, h.x) * step(p.z, -5.) * smoothstep(-14., -8., p.z); col = mix(mix(red, orange, h.z), pale(h), max(b.y, .35)) * d.x * (.15 + .95 * h.w * h.w) * smoothstep(0., .1, s) * smoothstep(1., .9, s) * (1. + 1.5 * big); R = (.9 + 1.9 * h.y * h.y * h.y + 2.6 * big) * -p.z / F; return true; }
+    if (q == 14u) { // far grains that rush at us out of the dark
+        if (a.w < .003) return false; float s = fract(h.x + d.w * .10 * (.6 + .7 * h.y)); vec4 g = rnd(i, 8u); float ang = g.x * 6.283; vec2 dir = vec2(cos(ang), sin(ang)); float off = 2.2 + 13. * sqrt(g.y); p = vec3(dir * off + vec2(0, 1.5), mix(-46., -1.5, s)); vec3 cold = mix(vec3(.05, .13, .95), vec3(.35, .55, 1.25), g.z * g.z); cold = mix(cold, mix(red, u.tone[2].rgb, g.z), step(.965, g.w)); col = cold * a.w * (.25 + 1.9 * h.z * h.z) * smoothstep(0., .25, s) * smoothstep(1., .92, s); R = (1.05 + 1.0 * h.w * h.w) * min(-p.z, 24.) / F; return true; }
+    if (q == 15u) { // gushes between the pillars
+        if (d.z < .003) return false; uint l = lot(i), j = l % 7u; vec4 o = rnd(l, 21u), g = rnd(j, 33u); float turn = t * .085 * (.8 + .4 * g.y) + g.x; vec4 v = rnd(j + 97u * uint(floor(turn)), 34u); float head = fract(turn) * 1.7, s = head - .7 * pow(h.x, 1.4); if (s < 0. || s > 1.) return false; float side = (j & 1u) == 0u ? 1. : -1.;
+        vec3 at = vec3(side * (1. + 6. * v.x), -3. + 7. * v.y, -19. + 9. * v.z) + (o.xyz - .5) * vec3(.9) + (h.yzw - .5) * .10; p = walk(at, .055, s * (5. + 6. * v.w), normalize(vec3(side * (v.z - .3) * 1.6, v.x - .4, .5)) * .8, g.xyz + t * .004) + (h.yzw - .5) * (.08 + 1.2 * s * s * h.w); col = mix(mix(orange, hot, h.y), pale(h), .35 + .65 * b.y) * d.z * .55 * (.10 + .9 * h.z * h.z * h.z) * smoothstep(0., .08, s) * smoothstep(1., .7, s); R = .017 + .014 * h.w * h.w; return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > (k.kind == 14u ? 9. : k.kind == 16u ? -1. : .5)) p0 = p; grain(p0, p, R, max(c, 0.) * u.more.w, h.w, false);
+}

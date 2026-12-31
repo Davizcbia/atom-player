@@ -235,13 +235,16 @@ void Pace::load(const QString& file)
     for (int k = 0; k < std::min(n, 8); ++k) {
         s.setArrayIndex(k);
         const QString where = s.value("where").toString();
-        const QStringList g = s.value("grains").toString().split(' ');
+        QStringList g = s.value("grains").toString().split(' ');
+        const bool before = g.size() == kPlaces - (kScenes - int(Scene::Gate)); // 0.2.1 and before: without the places after the Sphere shows, the others are the same
+        if (before) for (int i = int(Scene::Gate); i < kScenes; ++i) g.insert(int(Scene::Gate), QStringLiteral("0"));
         if (where.isEmpty() || g.size() != kPlaces) continue; // of a version with other scenes: learned again
         Known one;
         for (int i = 0; i < kPlaces; ++i) { const float v = g[i].toFloat(); one.grains[size_t(i)] = v >= kLeast && v <= 4000 ? v : 0.f; }
         one.smooth = std::clamp(s.value("smooth", 0).toInt(), 0, 8);
         one.sharp = std::clamp(s.value("sharp", 0).toInt(), 0, 150);
         one.used = s.value("used").toLongLong();
+        if (before) { one.grains[size_t(kPhoenix)] = 0; one.smooth = one.sharp = 0; } // the second egg costs less now, and it was the one that made it lower these
         known_[where] = one;
     }
     s.endArray();

@@ -146,10 +146,8 @@ void Bird::wings()
             const float x = .004f + .494f * (float(i) + .5f * float(row % 2) + .6f * uni(rng)) / 58.f, thin = 1 - .55f * ss(.24f, .5f, x);
             feather_.push_back({{side, x, (.002f - .0035f * float(row)) * thin, Edge}, {.95f + .55f * (uni(rng) - .5f), face * (.0084f - .0034f * float(row) + .0016f * (uni(rng) - .5f)) * thin, 0, (.030f - .003f * float(row)) * (.85f + .35f * uni(rng))}, {face, -1, float(row), .0076f * (.75f + .25f * thin) * (.85f + .35f * uni(rng))}, {uni(rng), uni(rng), .35f + .6f * uni(rng), .15f + .35f * uni(rng)}});
         }
-        // The thumb's feathers, standing off in front of the hand.
-        lay(side, .372f, .610f, .072f, Alula, 0, .9f, .012f, -.002f, .0140f, .6f, .6f, .5f, -.12f);
-        lay(side, .368f, .560f, .052f, Alula, 0, .8f, .013f, -.001f, .0140f, .5f, .6f, .5f, -.08f);
-        lay(side, .364f, .505f, .040f, Alula, 0, .7f, .014f, 0, .0135f, .4f, .6f, .4f, -.05f);
+        // No thumb's feathers (a real eagle has them, off in front of the hand): the show's bird has none, and they looked like two leaves stuck on.
+        for (int k = 0; k < 3; ++k) (void)uni(rng); // the other wing stays as it was
     }
 }
 

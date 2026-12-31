@@ -1,0 +1,33 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The giant: black before a lamp in a rain of light; drawn in dotted lines between columns; heaped up out of red grains; washed by white ones.
+// fx 0: the lamp, the lines, the rain, its clock | 1: how much of him the red grains make, how high the heat stands at his foot, the white rush, its clock | 2: the whirl at his feet, its clock, the red veins, the columns' lines | 3: how far the red grains are thrown off, -, -, -
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R, out bool hides)
+{
+    vec4 a = u.fx[w], b = u.fx[w + 1], c = u.fx[w + 2], d = u.fx[w + 3]; p = k.p; R = .020; col = vec3(0); hides = false; uint q = k.kind; vec3 white = u.tone[3].rgb, red = u.tone[0].rgb, orange = u.tone[1].rgb; float t = a.w;
+    if (q == 0u || q == 4u) k.p = vec3(k.p.x * u.tone[2].w, u.tone[3].w + k.p.y * u.tone[2].w, -13.3 + k.p.z * (q == 0u ? .02 : 1.)), p = k.p;
+    if (q <= 1u) { if (q == 0u && h.y > .55) return false; float bead = .60 + .40 * sin(k.own * 255. * 2.4 + t * 1.3) * h.x; col = white * a.y * bead * (q == 0u ? k.tone : 1.); p += (h.yzw - .5) * .012; R = .0145; if (b.z > 0. || d.x > 0.) p += fold(p, .10, d.x * 1.5, vec3(0, t * .01, 0)); return true; }
+    if (q == 2u) { col = white * c.w * (.5 + .6 * step(.35, fract(k.own * 63.75))) * (.35 + .65 * k.tone); R = -p.z * (.95 / F); hides = true; return true; } // the columns behind him hide
+    if (q == 3u) { // rain, not many, each its own way
+        float s = fract(h.x + t * .035 * (.5 + h.y)); vec3 o = k.p; o.y = mix(9.5, -5.1, s); o += stir(o, .035, vec3(t * .004, 0, 0)) * 1.8; o.xz += (h.zw - .5) * 2.4 * s; p = o; col = white * a.z * (.45 + 1.1 * h.z * h.z) * smoothstep(0., .05, s); R = (.9 + 2.0 * h.w * h.w * h.w) * -p.z / F; return true; }
+    if (q == 4u || q == 5u) { // red grains: 4 rise and are him, 5 the heap he stands in
+        float up = q == 4u ? smoothstep(k.tone * .75, k.tone * .75 + .25, b.x) : b.y; if (up < .003 && d.x <= 0.) return false; vec3 r = k.p;
+        if (q == 4u) { vec3 low = vec3(k.p.x * (1.0 + 1.6 * h.x) + (h.y - .5) * 6., -5. + .7 * h.z, k.p.z + (h.w - .5) * 4.); float s = fract(h.y + t * .05); r += fold(r, .16, .07, vec3(0, -t * .012, 0)) + vec3((h.x - .5) * .08, -.10 * s, 0); r = mix(low, r, up); col = mix(red, orange, .10 + .65 * smoothstep(.45, 1., h.z)) * (.40 + .8 * h.w) * (.12 + 1.75 * k.own * k.own) * mix(.35, 1., up) * smoothstep(0., .1, s) * smoothstep(1., .85, s) * step(.001, b.x); }
+        else { float s = fract(h.y + t * .09 * (.6 + .6 * h.z)), wide = k.tone; r.y = mix(-5.2, k.p.y, b.y * (.4 + .6 * s)); r.x += k.p.x * (1. - s) * .25; r += fold(r, .10, .35, vec3(0, -t * .02, 0)); float core = exp(-abs(r.x) * 1.2); col = mix(red * 1.05, orange, .35 * smoothstep(.90, 1.4, core + (h.x - .5) * .6)); col = mix(col, u.tone[2].rgb, smoothstep(.55, .9, exp(-abs(r.x) * .45) - abs(r.y + 4.45) * 5. + (h.w - .5) * .3)); col *= b.y * (.45 + .8 * h.z) * smoothstep(0., .1, s) * smoothstep(1., .7, s); }
+        if (d.x > 0.) r += (normalize(vec3(r.xy + vec2(0, 2.), 2.) + (h.xyz - .5)) * d.x * (1. + 7. * h.w)); p = r; R = q == 4u ? .0085 + .0030 * h.x : .017 + .009 * h.x; if (q == 4u) col *= 2.0; return true; }
+    if (q == 6u) { // white, blown up past him
+        if (b.z < .003) return false; float s = fract(h.x + b.w * .050 * (.6 + .8 * h.y)); vec3 o = k.p; o.y = mix(-5.2, 11., pow(s, 1.4)); vec2 n = o.xy - vec2(0, 1.); float near = exp(-pow(abs(n.x) * .42, 2.)) * smoothstep(-5., 0., o.y); o.x += sign(o.x + .001) * near * 1.9; o += fold(o, .07, 1.1, vec3(0, -b.w * .05, 0)); p = o; col = white * b.z * (.3 + .9 * h.z) * smoothstep(0., .04, s) * smoothstep(1., .7, s); R = (1.3 + 1.6 * h.w * h.w) * -p.z / F; return true; }
+    if (q == 7u) { // what whirls round his feet
+        if (c.x < .003) return false; uint j = lot(i) % 16u; vec4 g = rnd(j, 41u); float turn = c.y * .30 * (.8 + .5 * g.x) + g.y; vec4 v = rnd(j + 31u * uint(floor(turn)), 42u); float s = fract(turn) * 1.5 - .5 * h.x; if (s < 0. || s > 1.) return false; // it splashes up round him in spurts, each its own way, and falls back
+        float ang = v.x * 6.283; vec3 dir = vec3(cos(ang) * 2.4, 2.2 + 3.6 * v.y, sin(ang) * 1.6), o = vec3(cos(ang) * .7, -4.3, -13.1 + sin(ang) * .6) + dir * s * (.45 + .55 * h.y) + (h.yzw - .5) * (.35 + 2.4 * s) * h.w; o.y -= 2.6 * s * s; o = walk(o, .16, .9 * s, vec3(0), vec3(c.y * .02, 0, 0)); if (o.y < -4.7) return false; p = o; col = white * vec3(1., .93, .84) * c.x * (.5 + .7 * h.w) * smoothstep(0., .06, s) * smoothstep(1., .6, s); R = .021 + .008 * h.z; hides = false; return true; }
+    if (q == 8u) { if (c.z < .003) return false; vec4 l = rnd(lot(i), 21u); vec3 go = vec3(t * .003, t * .005, 0), r = root(i, q, k.p); r = mix(k.p, r + threads(r, .06, .8, 0., go), .96 * smoothstep(.95, .55, l.y)); r = walk(r, .06, fract(h.y * 5.3 + t * .03) * (1. + 5. * l.x * l.x), vec3(0, .15, 0), go); p = r; col = mix(red, orange, .5 * smoothstep(.8, 1., h.x)) * c.z * (.15 + .5 * h.y) * smoothstep(-.6, .7, bump(k.p * .05 + vec3(0, 0, t * .006))); R = .017 + .008 * h.z; hides = true; return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0; bool hides, hides0;
+    if (!where(i, k, h, 0, p, c, R, hides)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0, hides0)) p0 = p; if (dot(p - p0, p - p0) > 2.) p0 = p; grain(p0, p, R, c * u.more.w, h.w, hides);
+}

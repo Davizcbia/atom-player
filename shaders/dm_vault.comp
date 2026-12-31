@@ -1,0 +1,47 @@
+#version 440
+#extension GL_GOOGLE_include_directive : require
+// The long hall: windows overhead, lamps at the feet of its ribs, and grains that fly through it in threads.
+// fx 0: rows of windows | 1: lamps, outer left and right, inner left and right | 2: the threads, their clock, how sharp, how white | 3: the bands at the sides, the name, the cover, how white the lamps are
+// 4: how hot the windows' middle is, how white they are, side windows, the hall's own outline | 5: dust, the doorway, thrown outwards, the dust's clock
+layout(local_size_x = 256) in;
+#define GRAIN
+#include "dm.glsl"
+vec3 pale(vec4 h) { return u.tone[3].rgb * (.80 + .3 * h.x) + .34 * (vec3(h.y, h.z, h.w) - .5); } // white made of grains is never quite white: some lean to green, some to blue
+bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
+{
+    vec4 a = u.fx[w], b = u.fx[w + 1], c = u.fx[w + 2], d = u.fx[w + 3], e = u.fx[w + 4], f = u.fx[w + 5]; float t = c.y; p = k.p; R = .016; col = vec3(0); uint q = k.kind; vec3 red = u.tone[0].rgb, orange = u.tone[1].rgb, hot = u.tone[2].rgb;
+    if (q <= 1u) { // what flies: 0 through all of the hall, 1 before the wall at its end
+        if (c.x < .003) return false; uint l = lot(i); vec4 o = rnd(l, 21u); vec3 go = vec3(t * .0050, -t * .0070, t * .0085), r; float show, thick = 1.; bool thrown = q == 0u && o.x < .60;
+        if (thrown) { // a gush: some seventy strands thrown out of the middle together, thick at its head, coming apart behind
+            uint j = l % 15u; vec4 g = rnd(j, 33u); float turn = g.x + t * .052 * (.8 + .4 * g.y); vec4 v = rnd(j + 97u * uint(floor(turn)), 34u); float head = fract(turn) * 1.75, s = head - .80 * pow(h.x, 1.5); if (s < 0. || s > 1.) return false;
+            float side = (j & 1u) == 0u ? 1. : -1.; vec3 dir = normalize(vec3(side * (.75 + .5 * v.x), v.y * 1.25 - .50, .25 + .75 * v.z)), from = vec3(side * (.5 + 3.5 * v.w), -3.6 + 4.2 * v.x, -39. + 6. * v.y), up = normalize(vec3(-dir.y, dir.x, .2 * side));
+            r = from + (o.yzw - .5) * vec3(1.6, 1.6, 2.4) + (h.yzw - .5) * .22; r = walk(r, .034, s * (8. + 9. * v.w), dir * .95, go * .6 + g.xyz); // its strands lie beside each other, close together at one edge
+            float out1 = -log(1. - .97 * o.y) * .42; r += up * (v.z > .5 ? 1. : -1.) * out1 * (.25 + 2.6 * s * s) + (h.yzw - .5) * (.10 + 1.7 * s * s * h.w); show = smoothstep(0., .06, s) * smoothstep(1., .72, s) * smoothstep(1.75, 1.3, head); thick = 1.25 * exp(-out1 * 1.1) + .35;
+        } else {
+            float s = fract(h.y + t * .030 * (.6 + .8 * o.z)), loose = smoothstep(.55, .95, o.y); vec3 w0 = root(i, q, k.p); w0 += threads(w0, .060, .75, 0., go) * (1. - loose); r = mix(w0, k.p, max(loose, .05)) + (h.yzw - .5) * (.10 + 1.8 * loose);
+            float len = (q == 0u ? 2.5 + 8. * o.w * o.w : 1.5 + 4.5 * o.w * o.w) * c.z; r = walk(r, q == 0u ? .050 : .075, s * len, vec3(0, q == 0u ? .05 : .22, .05), go); show = smoothstep(0., .12, s) * smoothstep(1., .75, s); thick = mix(1.15, .55, loose);
+        }
+        if (f.z > 0.) r += normalize(vec3(k.p.xy, 6.)) * f.z * (2. + 9. * h.x) * vec3(1, 1, .8);
+        p = r; show *= smoothstep(-.137, -.119, p.y / max(-p.z, 1.) + .004 * (h.x - .5)) /* the dark floor's edge, as the recording has it */; float inner = exp(-dot(p.xy * vec2(.13, .16) - vec2(0, -.25), p.xy * vec2(.13, .16) - vec2(0, -.25)));
+        float heat = thrown ? thick * .62 : inner * .85; vec3 fire = mix(red * 1.05, orange, smoothstep(.30, 1.05, heat + (h.y - .5) * .7)); fire = mix(fire, hot, smoothstep(.75, 1.3, heat + (h.x - .5) * .8) * .8); col = mix(fire, pale(h), c.w) * show * c.x * thick * (1. - .42 * c.w) * (.10 + .95 * h.z * h.z * h.z) * (thrown ? 1.15 : q == 1u ? .30 : .50) * mix(thrown ? .30 : .06, 1., smoothstep(.55, .9, u.fx[w + 2].z)); R = .021 + .008 * h.w * h.w; return true; }
+    if (q == 2u) { // bands of loose grains along the nearest rib
+        float s = fract(k.tone + f.w * .010); vec3 o = (h.yzw - .5); vec2 m = k.p.xy, n = normalize(m); p = vec3(m, k.p.z) + o * vec3(1.6, 1.4, 2.4) * (.3 + 1.1 * h.x * h.x) + vec3(-n.y, n.x, 0) * (s - .5) * 3.;
+        p += fold(p, .05, .22, vec3(f.w * .004)); col = mix(mix(red, orange, h.x * h.x), pale(h), e.y) * d.x * (.2 + 1.1 * h.y * h.y) * smoothstep(0., .1, s) * smoothstep(1., .7, s); R = (.8 + 1.0 * h.z * h.z) * -p.z / F; return true; }
+    if (q == 6u) { // grains in a searchlight's beam: they rise in it
+        float s = fract(h.x + f.w * .03 * (.5 + h.y)); p.y += (s - .5) * 2.4; p += fold(p, .10, .14, vec3(0, -f.w * .006, 0)); float lit = k.p.z < -40. ? (k.own < .5 ? b.z : b.w) : (k.own < .5 ? b.x : b.y); col = mix(mix(mix(red * 1.1, orange, h.z), hot, smoothstep(.55, 1., h.x) * .8), pale(h), d.w) * lit * k.tone * (.25 + 1.5 * h.w * h.w) * smoothstep(0., .15, s) * smoothstep(1., .8, s); R = (.7 + 1.0 * h.y * h.y) * -p.z / F; return true; }
+    if (q == 3u) { float s = fract(h.x + f.w * .012 * (.4 + h.y)); p += (h.yzw - .5) * vec3(9., 7., 9.) * (s - .5) + fold(p, .035, 1.1, vec3(f.w * .002)); p.xy += normalize(p.xy + .01) * f.z * (1. + 5. * h.z); col = mix(mix(red, orange, h.z * h.z), pale(h), max(e.y * .8, step(.88, h.x) * .6)) * f.x * (.10 + .95 * h.w * h.w * h.w) * smoothstep(0., .1, s) * smoothstep(1., .9, s); R = (.7 + 1.5 * h.y * h.y * h.y) * -p.z / F; return true; }
+    if (q == 4u) { p += fold(p, .06, .05 + .55 * smoothstep(.45, .95, c.x) * h.w, vec3(t * .004)); col = mix(mix(red, orange, .5 * smoothstep(.75, 1., h.x)), pale(h), e.y) * e.w * (.12 + .55 * h.y * h.y) * (.4 + .6 * k.tone); R = .014; return true; }
+    if (q == 5u) { float loose = .9 * smoothstep(.45, .85, c.x); p += fold(p, .05, loose * 1.3, vec3(t * .005, 0, 0)); vec3 own = mix(mix(red, orange, .05 + .8 * h.x * h.x), hot, .4 * k.tone * h.y); col = mix(own, pale(h), e.y * .8) * f.y * (.08 + .50 * h.z * h.z) * (.35 + .65 * k.tone); R = .015; return true; }
+    if (q == 7u) { p.y += .02 * sin(f.w + h.x * 30.); col = mix(mix(red, orange, h.z * h.z), pale(h), e.y * .7) * (.20 + .4 * e.w) * (.1 + .8 * h.w * h.w); R = .013 + .010 * h.y; return true; }
+    if (q == 8u || q == 11u || q == 12u) { // boards along both walls, beside the piers, with the artist's lettering: white grains all over them, the letters left dark, a brighter line round these; larger at the end that is near to us
+        if (q == 11u) return false; float A = max(u.more.z, .3), side = (q == 8u ? h.x > .5 : k.tone > .5) ? -1. : 1.; vec3 outer = vec3(side * 14.2, -2.85, -30.), inner = vec3(side * 10.1, -3.15, -38.); float run = 9.0, high = min(mix(2.6, 1.6, smoothstep(1.2, 4., A)), run * .94 / A);
+        float v, y; if (q == 8u) { v = k.p.x; y = k.p.y; if (k.tone > .9 && written(vec2((v - .5) * run / high, y)) > .35) return false; } else { v = .5 + k.p.x * high / run; y = k.p.y; }
+        p = side > 0. ? mix(inner, outer, v) : mix(outer, inner, v); p.y += y * high; float broken = clamp(.75 + .6 * bump(vec3(p.x * .10, p.y * .10, f.w * .03 + side)), .15, 1.2), melt1 = smoothstep(.75, 1., c.x) * smoothstep(.55, 1., h.w);
+        col = mix(mix(hot, u.tone[3].rgb, .55), pale(h), .5 + .5 * e.y) * (.12 + .88 * d.y) * (q == 12u ? .30 : k.tone * (.10 + .75 * h.y * h.y)) * broken; R = (q == 12u ? .75 : .70 + .3 * h.z) * -p.z / F; p += fold(p, .1, .04 + .5 * melt1, vec3(0, f.w * .006, 0)); if (q == 8u && k.tone < .9) p += (h.yzw - .5) * .5; return true; }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 4.) p0 = p; grain(p0, p, R, max(c, 0.) * u.more.w, h.w, false);
+}

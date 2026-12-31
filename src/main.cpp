@@ -52,8 +52,10 @@
 #include <set>
 #include <thread>
 #include <windows.h>
+#include <tlhelp32.h>
 #include <objbase.h>
 #include <dwmapi.h>
+#include "Probe.h"
 #undef near
 #undef far
 
@@ -87,6 +89,7 @@ int sinceBegin()
 struct Options {
     QStringList pictures;
     QString shot, dump, logo, artist, title;
+    QString hear;
     int lookup = -1; // ask the net for the artist's logo: 1 yes, 0 no; otherwise yes in the window, no when only taking pictures
     QList<double> times;
     QSize size{1600, 900};
@@ -179,6 +182,8 @@ Options parse(const QStringList& args)
         else if (a == "--grow") o.grow = next().toInt(); // --shot: after a second so many particles instead (Stage::setNext)
         else if (a == "--no-sand") o.noSand = true;
         else if (a == "--logo") o.logo = next(); // a picture of the artist's mark, for every cover
+        else if (a == "--every") { const double n = next().toDouble(); for (int k = 1; k <= int(n * 60); ++k) if (k / 60.0 > o.syncFrom) o.times << k / 60.0; } // with --from before it: only from there on
+        else if (a == "--hear") o.hear = next(); // --shot: a sound (raw floats, one channel, 48000 a second) put through Ear as if it were heard
         else if (a == "--times") { for (const QString& t : next().split(',', Qt::SkipEmptyParts)) o.times << t.toDouble(); }
         else if (a == "--size") { const auto p = next().split('x'); if (p.size() == 2) o.size = QSize(p[0].toInt(), p[1].toInt()); }
         else if (a == "--count") o.count = next().toInt();
@@ -513,6 +518,7 @@ struct Show {
         if (options.lookup == 1 && !options.shot.isEmpty() && options.logo.isEmpty() && !artist.isEmpty()) // in a window it comes later, see askLater
             for (const QString& who : peopleOf(artist, title)) { QString note; fetchLogos(who, &note); if (!note.isEmpty()) say(QStringLiteral("logo: ") + note); }
         c.logos = marksOf(artist, title, options.logo);
+        const bool owned = !c.logos.empty(); // the artist's own, not lettering or a written name
         if (c.logos.empty() && !c.homes.empty()) {
             QElapsedTimer took;
             took.start();
@@ -538,6 +544,14 @@ struct Show {
             if (!lines.isEmpty()) if (Logo own = buildLogo(writtenMark(lines)); own.found) { own.note = QStringLiteral("the name, written"); c.logos.push_back(std::move(own)); }
         }
         say(QStringLiteral("signs: %1 in %2 ms").arg(c.signs.list.size()).arg(setting.elapsed()));
+        { // the artist's name (or the song's) and who stands on the cover, for the places after the Sphere shows
+            const QStringList who = artist.isEmpty() ? QStringList() : peopleOf(artist, title);
+            const DressFor f{img, c.body, c.layered, who.isEmpty() ? title.section(QStringLiteral(" ("), 0, 0) : who.first(), title};
+            c.dress = dressed(f, owned ? c.logos : std::vector<Logo>());
+            say(QStringLiteral("places: %1").arg(c.dress->note));
+            const std::lock_guard<std::mutex> hold(roundsLock_);
+            dressFor_ = f;
+        }
         remember(img, artist, title, c.logos);
         if (!options.dump.isEmpty() && !c.signs.sheet.isEmpty()) {
             QImage s(kSheet, kSheet, QImage::Format_RGB888);
@@ -545,6 +559,20 @@ struct Show {
             s.save(options.dump + "/signs.png");
         }
         return c;
+    }
+    // What the places after the Sphere shows are given: the artist's lettering (wide) and emblem (not wide), and the cover for who stands on it.
+    struct DressFor { QImage cover; std::vector<float> body; bool layered = false; QString name, title; };
+    DressFor dressFor_; // of the latest song, for logos that come later; roundsLock_
+    std::shared_ptr<DomeDress> lateDress_;
+    static std::shared_ptr<DomeDress> dressed(const DressFor& f, const std::vector<Logo>& logos)
+    {
+        QImage sign, emblem;
+        for (const Logo& l : logos) { // the lettering of all who made it, if there is one; else of the first
+            const bool wide = l.tall < 1 / 2.2f;
+            if (wide && sign.isNull()) sign = l.picture;
+            if (!wide && emblem.isNull() && l.note != QLatin1String("together")) emblem = l.picture;
+        }
+        return std::make_shared<DomeDress>(Dome::dress(f.cover, f.body, kField, f.layered, f.name, sign, emblem));
     }
     // For the round pictures of the second easter egg (Discs.h): what this song has, and the covers seen since the program was started. Only in memory.
     std::mutex roundsLock_;
@@ -575,23 +603,28 @@ struct Show {
     }
     void tellRounds() { const std::lock_guard<std::mutex> hold(roundsLock_); stage.setRounds(rounds_); }
     // Marks that came from the net while the picture is already moving.
-    struct Late { std::vector<Logo> logos; Signs signs; };
+    struct Late { std::vector<Logo> logos; Signs signs; std::shared_ptr<DomeDress> dress; };
     Late lateLogos(const QString& artist, const QString& title)
     {
         Late out;
         out.logos = marksOf(artist, title);
         if (!out.logos.empty()) out.signs = makeSigns(title, artist, picturesOf(out.logos));
-        if (!out.logos.empty()) { const std::lock_guard<std::mutex> hold(roundsLock_); if (rounds_.title == title) rounds_.marks = marksIn(out.logos); }
+        if (!out.logos.empty()) {
+            DressFor f;
+            { const std::lock_guard<std::mutex> hold(roundsLock_); if (rounds_.title == title) rounds_.marks = marksIn(out.logos); f = dressFor_; }
+            if (f.title == title && !f.cover.isNull()) out.dress = dressed(f, out.logos);
+        }
         return out;
     }
     void useLogos(const Late& late)
     {
-        if (held) { held->first.logos = late.logos; held->first.signs = late.signs; return; }
+        if (held) { held->first.logos = late.logos; held->first.signs = late.signs; if (late.dress) held->first.dress = late.dress; return; }
         stage.setLogos(late.logos);
         stage.setSigns(late.signs);
         tellRounds();
         stage.nextMarks(late.logos, late.signs); // also of the larger set of particles that waits, or is being made
-        if (kept) { auto k = std::make_shared<CoverData>(*kept); k->logos = late.logos; k->signs = late.signs; kept = k; }
+        if (kept) { auto k = std::make_shared<CoverData>(*kept); k->logos = late.logos; k->signs = late.signs; if (late.dress) k->dress = late.dress; kept = k; }
+        lateDress_ = late.dress; // put on while none of the places is seen (readyDome)
         conductor.setSigns(late.signs.list);
         conductor.setLogos(int(late.logos.size()));
         say(QStringLiteral("marks, later: %1").arg(notesOf(late.logos)));
@@ -606,6 +639,8 @@ struct Show {
         kept = std::make_shared<CoverData>(c);
         c.homes = std::move(homes);
         tellRounds();
+        lateDress_.reset();
+        stage.dome.take(c.dress ? *c.dress : Dome::dress(c.picture, {}, 0, false, QStringLiteral("Atom Player")));
         conductor.setPalette(c.palette);
         conductor.setSigns(c.signs.list);
         conductor.setSubject(c.centre, c.layered ? c.reach : QVector3D(0, 1, -1), c.aspect);
@@ -651,6 +686,19 @@ struct Show {
     std::future<Heard2> hearing_;
     const float sounding_ = qEnvironmentVariableIsSet("ATOM_EAR") ? 1e-7f : 3e-4f; // what counts as sounding (tests play it all but silent)
     int syncSaid_ = 0;
+    double domeWait_ = 2.5;
+    bool domeSaid_ = false;
+    void readyDome(double dt) // the places after the Sphere shows are made a little after the start, on other threads
+    {
+        if (sanding()) return;
+        const bool now = conductor.forced() >= int(Scene::Gate) || !live;
+        if ((domeWait_ -= dt) < 0 || now) stage.dome.load();
+        const bool ready = stage.dome.all();
+        if (lateDress_ && !conductor.look.dome) { stage.dome.take(*lateDress_); lateDress_.reset(); }
+        conductor.setDome(ready);
+        if (ready && !domeSaid_) { domeSaid_ = true; say("dome: ready"); }
+        if (!stage.dome.error.isEmpty()) { say(stage.dome.error); stage.dome.error.clear(); }
+    }
     void step(QRhiCommandBuffer* cb, QRhiRenderTarget* rt, double dt)
     {
         if (!told_) { told_ = true; if (options.kind >= 0) conductor.forceKind(options.kind); if (options.music >= 0) synth.play(Kind(options.music)); conductor.orbit(0, 0, options.zoom); }
@@ -659,6 +707,7 @@ struct Show {
         stepSand(dt);
         if (sanding()) { const float level = last.level; last = Features{}; last.level = level; } // nothing moves to the music under the sand
         beats += last.hit > 0;
+        readyDome(dt);
         conductor.step(dt, last);
         if (conductor.egging() != eggSeen_) { eggSeen_ = !eggSeen_; say(eggSeen_ ? QStringLiteral("easter egg: begins") : QStringLiteral("easter egg: over")); }
         // The easter egg keeps to the song. Five times a second, on another thread: does the sound still belong where the clock is (Follow)? And
@@ -741,6 +790,14 @@ public:
         deskTimer_.setInterval(250);
         QObject::connect(&deskTimer_, &QTimer::timeout, this, [this] { deskTick(); });
     }
+    // The end of the program: the wallpaper is put back, the sign beside the clock is taken away, what Pace has learned is kept. The window itself is not taken apart (see main).
+    void leave()
+    {
+        closing_ = true;
+        desk_.tray(false);
+        desk_.detach(false);
+        if (!show_.options.settings.isEmpty() && show_.live) show_.pace.save(show_.options.settings);
+    }
     ~Window() override { closing_ = true; desk_.tray(false); desk_.detach(false); release(); }
     // In place of show(): as a window, or behind the desktop's icons (--wallpaper, or so chosen in the side bar).
     void start()
@@ -810,13 +867,9 @@ protected:
     {
         show_.hurrySand();
         if (show_.panel.recording()) { recordKey(e); return; }
-        // One key for each scene, along the keyboard in the order of Scene; F is left out (full screen).
-        static constexpr char keys[] = "123456789QWERTYUIOPASDGHJKLZXCVBN,./";
-        static_assert(sizeof keys - 1 == kScenes);
-        if (e->key() > 0 && e->key() < 128)
-            if (const char* k = std::strchr(keys, e->key()); k && !shelved(Scene(k - keys))) { show_.conductor.force(int(k - keys)); say(QStringLiteral("key %1: %2").arg(QLatin1Char(*k)).arg(sceneName(Scene(k - keys)))); return; }
+        // No key for each scene any more: the side bar has them all, a click on a name shows that one.
         switch (e->key()) {
-        case Qt::Key_0: show_.conductor.force(-1); break;
+        case Qt::Key_0: show_.conductor.force(-1); break; // on its own again
         case Qt::Key_Space: show_.conductor.drop(); break;
         case Qt::Key_M: show_.options.quiet = !show_.options.quiet; break;
         // With pictures of one's own, the arrows go through them; following the music (no pictures), through the scenes.
@@ -863,6 +916,7 @@ private:
         // Without an easter egg's files there is only that egg missing, not the picture.
         if (!show_.stage.useFilm(filmFile(), false)) { say("easter egg film: " + show_.stage.error); show_.stage.error.clear(); }
         if (!show_.stage.usePhoenix(phoenixFolder(), false)) { say("easter egg phoenix: " + show_.stage.error); show_.stage.error.clear(); }
+        if (!show_.stage.useDome(false)) { say(show_.stage.error); show_.stage.error.clear(); }
         if (!show_.stage.useGoBack(goBackFolder(), false)) { say("easter egg go back: " + show_.stage.error); show_.stage.error.clear(); }
         show_.live = !qEnvironmentVariableIsSet("ATOM_FIXED"); // tests: just the particles of --count
         show_.want = show_.stage.count();
@@ -960,7 +1014,7 @@ private:
             took.start();
             const bool own = was->picture.isNull();
             CoverData c = buildCover(own ? placeholderCover() : was->picture, own ? nullptr : &show_.depth, count, seed);
-            c.logos = was->logos; c.signs = was->signs; c.picture = was->picture;
+            c.logos = was->logos; c.signs = was->signs; c.picture = was->picture; c.dress = was->dress;
             say(QStringLiteral("particles: %1 thousand made in %2 ms").arg(count / 1000).arg(took.elapsed()));
             QMetaObject::invokeMethod(this, [this, count, was, c = std::move(c)]() mutable {
                 if (show_.want != count) return;                             // changed its mind meanwhile
@@ -1159,10 +1213,12 @@ private:
         }
         static const double cost = std::max(1.0, qEnvironmentVariable("ATOM_COST", "1").toDouble()); // tests: as if the card were so many times slower
         const double worked = work_.take() * cost;
-        show_.keepPace(dt, worked, idle_ > 0.5 || show_.sand.on || show_.panel.dragging() || sized_ < 1);
+        show_.keepPace(dt, worked, idle_ > 0.5 || show_.sand.on || show_.conductor.leaving() || show_.panel.dragging() || sized_ < 1);
         show_.panel.step(dt, QSizeF(size()), devicePixelRatio());
         if (!show_.options.clicks.isEmpty() && allFrames_ % 60 == 59) { const QPointF at = show_.options.clicks.takeFirst(); say(QStringLiteral("click %1,%2: %3").arg(at.x()).arg(at.y()).arg(show_.panel.press(at) ? "panel" : "picture")); show_.panel.release(); }
+        static const bool steps = qgetenv("ATOM_PROBE") == "2"; if (steps) Probe::at(rhi_.get(), cb, nullptr);
         show_.step(cb, chain_->target(), dt);
+        if (steps) Probe::at(rhi_.get(), cb, "last");
         rhi_->endOffscreenFrame();
         work_.end();
         chain_->present(every <= 4 ? every : 1);
@@ -1171,7 +1227,7 @@ private:
         else if (slowest_ > 0) { say(QStringLiteral("start: done after %1 ms, %2 pictures, the slowest %3 ms (at %4 s)").arg(sinceBegin()).arg(allFrames_).arg(slowest_ * 1000, 0, 'f', 1).arg(slowAt_, 0, 'f', 2)); slowest_ = 0; }
         show_.sinceSwap += dt;
         if (show_.options.swap > 0 && show_.sinceSwap > show_.options.swap && show_.options.pictures.size() > 1) nextPicture(1);
-        ++frames_; ++allFrames_; total_ += dt;
+        ++frames_; ++allFrames_; total_ += dt; if (Probe::on()) { ++fiveMany_; fiveLong_ = std::max(fiveLong_, dt); if (dt > .0063) ++fiveLate_; if ((five_ += dt) > 5) { say(QStringLiteral("five: %1 a second, longest %2 ms, %3 late, %4").arg(fiveMany_ / five_, 0, 'f', 1).arg(fiveLong_ * 1000, 0, 'f', 1).arg(fiveLate_).arg(show_.pace.note())); five_ = fiveLong_ = 0; fiveMany_ = fiveLate_ = 0; if (qgetenv("ATOM_PROBE") == "2") say("five:   " + Probe::tell()); } } // tests
         if (show_.options.exitAfter > 0 && total_ > show_.options.exitAfter) { say(QStringLiteral("window: %1 frames in %2 s, %3x%4").arg(allFrames_).arg(total_, 0, 'f', 1).arg(chain_->size().width()).arg(chain_->size().height())); QCoreApplication::quit(); return; }
         if ((titleTime_ += dt) > 0.5) {
             fpsNow_ = qRound(frames_ / titleTime_);
@@ -1187,6 +1243,7 @@ private:
         // Nothing to hear: 60 pictures a second are enough. Nothing means silence (paused, between two songs, no music program),
         // about -70 dB: not a quiet part of a song. That was measured against the loudest of late, so a soft intro after a loud
         // song, or a long quiet bridge, dropped to 60 while the music went on (2026-12-20).
+        if (show_.listening) if (const QString now = show_.ear.state(); now != heardFrom_) { heardFrom_ = now; say(QStringLiteral("ear: ") + now); }
         idle_ = show_.last.level > show_.sounding_ ? 0 : idle_ + dt; // 3e-4
         int cloaked = 0; // on another desktop: nobody sees it
         if (allFrames_ % 30 == 0 && !unseen_ && SUCCEEDED(DwmGetWindowAttribute(HWND(winId()), DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) { later(250); due_ = 0; return; }
@@ -1343,9 +1400,10 @@ private:
     double slowest_ = 0, slowAt_ = 0;
     QPointF last_;
     bool mine_ = false, ready_ = false, busy_ = false, unseen_ = false;
-    int frames_ = 0, allFrames_ = 0;
+    int frames_ = 0, allFrames_ = 0; double five_ = 0, fiveLong_ = 0; int fiveMany_ = 0, fiveLate_ = 0;
     double total_ = 0;
     double titleTime_ = 0, idle_ = 0;
+    QString heardFrom_;
     bool slowed_ = false;
     bool waiting_ = false;
     Desk desk_;
@@ -1406,6 +1464,7 @@ int shoot(const Options& o)
     if (!show->stage.init(rhi.get(), pass.get(), o.count)) { say(show->stage.error); return 3; }
     if (!show->stage.useFilm(filmFile(), true)) { say("easter egg film: " + show->stage.error); show->stage.error.clear(); }
     if (!show->stage.usePhoenix(phoenixFolder(), true)) { say("easter egg phoenix: " + show->stage.error); show->stage.error.clear(); }
+    if (!show->stage.useDome(true)) { say(show->stage.error); show->stage.error.clear(); }
     if (!show->stage.useGoBack(goBackFolder(), true)) { say("easter egg go back: " + show->stage.error); show->stage.error.clear(); }
     show->stage.resize(o.size);
     show->conductor.setAspect(float(o.size.width()) / std::max(1, o.size.height()));
@@ -1432,6 +1491,16 @@ int shoot(const Options& o)
     if (o.pictures.isEmpty() && !o.fake) {
         std::thread([&] { winrtReady(); const Song s = currentSong(); if (o.egg <= 0 && (eggWhich = eggOf(s)) >= 0) { eggAt = std::max(s.position, 0.0); say(QStringLiteral("easter egg: %1 - %2, at %3 s").arg(s.title, s.artist).arg(s.position, 0, 'f', 1)); } QImage img = coverOf(s); if (img.isNull() && !s.artist.isEmpty()) img = writtenCover(s.title, s.artist); say(QStringLiteral("song: %1 - %2, cover %3x%4").arg(s.title, s.artist).arg(img.width()).arg(img.height())); if (!img.isNull()) covers.push_back(show->make(img, s.artist, s.title)); }).join();
     }
+    std::vector<float> sound;
+    size_t heardTo = 0;
+    if (!o.hear.isEmpty()) {
+        QFile f(o.hear);
+        if (!f.open(QIODevice::ReadOnly)) { say("no " + o.hear); return 3; }
+        const QByteArray b = f.readAll();
+        sound.resize(size_t(b.size()) / 4);
+        std::memcpy(sound.data(), b.constData(), sound.size() * 4);
+        show->listening = true;
+    }
     if (o.live) { show->listening = true; show->ear.start(); }
     if (covers.empty() && o.pictures.isEmpty()) covers.push_back(show->make(placeholderCover()));
     for (const QString& p : o.pictures) { const QImage img = readPicture(p); if (!img.isNull()) covers.push_back(show->make(img, o.artist, o.title)); else say("cannot read " + p); }
@@ -1454,7 +1523,9 @@ int shoot(const Options& o)
             for (int k = 0; k < n; ++k) {
                 QRhiCommandBuffer* cb = nullptr;
                 if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return;
+                Probe::at(rhi.get(), cb, nullptr);
                 show->step(cb, rt.get(), 1 / 60.0);
+                Probe::at(rhi.get(), cb, "last");
                 rhi->endOffscreenFrame();
             }
             rhi->finish();
@@ -1462,9 +1533,10 @@ int shoot(const Options& o)
         if (o.bench.first() == QLatin1String("egg")) { // --bench egg --phoenix (or --egg 640) --times ...: the easter egg at these seconds
             for (double t : o.times) {
                 show->conductor.eggTest(t);
-                run(240);
+                run(Probe::on() ? 20 : 240);
                 double best = 1e9;
-                for (int again = 0; again < 3; ++again) { show->conductor.eggTest(t); QElapsedTimer c; c.start(); run(120); best = std::min(best, c.nsecsElapsed() / 1e6 / 120); }
+                for (int again = 0; again < 3; ++again) { show->conductor.eggTest(t); QElapsedTimer c; c.start(); const int n = Probe::on() ? 15 : 120; run(n); best = std::min(best, c.nsecsElapsed() / 1e6 / n); }
+                if (Probe::on()) say(QStringLiteral("%1 s: ").arg(t) + Probe::tell());
                 line += QStringLiteral(" %1 s %2").arg(t).arg(best, 0, 'f', 2);
             }
             say(line);
@@ -1525,19 +1597,24 @@ int shoot(const Options& o)
             if (o.grow && frames == 60) { CoverData c = buildCover(covers[at].picture.isNull() ? placeholderCover() : covers[at].picture, &show->depth, o.grow, 5); c.picture = covers[at].picture; c.logos = covers[at].logos; c.signs = covers[at].signs; show->stage.setNext(std::move(c)); }
             if (show->stage.nextReady()) { say(QStringLiteral("grown after %1 pictures").arg(frames - 60)); show->stage.takeNext(); }
             if (!show->options.clicks.isEmpty() && frames % 30 == 29) { show->panel.press(show->options.clicks.takeFirst()); show->panel.release(); }
+            if (!sound.empty()) { // what sounded during this picture
+                const size_t to = std::min(sound.size(), size_t((t + dt) * 48000));
+                if (to > heardTo) show->ear.test(sound.data() + heardTo, int(to - heardTo), double(heardTo) / 48000);
+                heardTo = std::max(heardTo, to);
+            }
             QRhiCommandBuffer* cb = nullptr;
             if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return 5;
             show->step(cb, rt.get(), dt);
             if (last) { QRhiResourceUpdateBatch* u = rhi->nextResourceUpdateBatch(); u->readBackTexture({tex.get()}, &got); cb->resourceUpdate(u); }
             rhi->endOffscreenFrame();
             t += dt; sinceSwap += dt; ++frames;
-            if (o.live || !o.levels.empty()) { // how the levels went, to tune by (numbers only)
+            if (o.live || !o.levels.empty() || !sound.empty()) { // how the levels went, to tune by (numbers only)
                 const Features& f = show->last;
                 low += f.bass; mid += f.mid; high += f.high; loud += f.loud; hit = std::max(hit, double(f.hit)); ++n;
                 if (o.live && (f.hit > 0 || f.kick > 0 || f.snare > 0)) say(QStringLiteral("* %1 hit %2%3 kick %4 snare %5 bpm %6 sure %7").arg(t, 0, 'f', 3).arg(f.hit, 0, 'f', 2).arg(f.onBeat ? " on" : "").arg(f.kick, 0, 'f', 2).arg(f.snare, 0, 'f', 2).arg(f.bpm, 0, 'f', 1).arg(f.sure, 0, 'f', 2));
                 if (const bool builds = show->conductor.look.build > 0.25f; builds != building) { building = builds; say(QStringLiteral("%1 %2").arg(t, 0, 'f', 2).arg(QLatin1String(builds ? "BUILD" : "build over"))); }
                 const int drops = show->conductor.drops();
-                if (drops > dropsSeen && !last) { dropsSeen = drops; say(QStringLiteral("%1 DROP").arg(t, 0, 'f', 2)); for (double d : {0.12, 0.5, 1.6}) todo.insert(t + d); }
+                if (drops > dropsSeen && !last) { dropsSeen = drops; say(QStringLiteral("%1 DROP").arg(t, 0, 'f', 2)); if (sound.empty()) for (double d : {0.12, 0.5, 1.6}) todo.insert(t + d); }
                 if (t - told >= 1) {
                     say(QStringLiteral("%1 | %2 %3 %4 loud %5 hit %6 | energy %7 %8%9").arg(int(t), 3).arg(low / n, 0, 'f', 2).arg(mid / n, 0, 'f', 2).arg(high / n, 0, 'f', 2).arg(loud / n, 0, 'f', 2).arg(hit, 0, 'f', 2)
                         .arg(show->conductor.energy(), 0, 'f', 2).arg(QLatin1String(sceneName(show->conductor.scene())), show->conductor.dark() ? " dark" : ""));
@@ -1655,6 +1732,20 @@ int syncTest(const Options& o)
     return 0;
 }
 
+// Before the process ends: every thread of it gets its turn at once. The graphics driver has some that count for little; while other programs used up all processors these got none, and the
+// ended process stayed with all its memory, for more than half a minute.
+static void hurryThreads()
+{
+    const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (all == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 t{};
+    t.dwSize = sizeof t;
+    for (BOOL ok = Thread32First(all, &t); ok; ok = Thread32Next(all, &t))
+        if (t.th32OwnerProcessID == GetCurrentProcessId())
+            if (const HANDLE h = OpenThread(THREAD_SET_INFORMATION, FALSE, t.th32ThreadID)) { SetThreadPriority(h, THREAD_PRIORITY_HIGHEST); CloseHandle(h); }
+    CloseHandle(all);
+}
+
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
@@ -1662,8 +1753,15 @@ int main(int argc, char** argv)
     if (!o.unknown.isEmpty()) { say("unknown option " + o.unknown); return 2; }
     if (!o.shot.isEmpty() || !o.bench.isEmpty()) return shoot(o); // timing never opens a window either
     if (!o.sync.isEmpty()) return syncTest(o);
-    Window w(o);
+    Window& w = *new Window(o);
     w.start();
     if (o.exitAfter > 0) QTimer::singleShot(int((o.exitAfter + 15) * 1000), &app, [] { say("window: never drawn"); QCoreApplication::exit(6); });
-    return app.exec();
+    const int code = app.exec();
+    // Threads may still be working out a cover's depth, for some seconds. They use the window: taking it apart under them crashed the program now and then as it ended, and waiting for the
+    // network's own threads could hang it. So what has to be done is done, and then the process ends at once.
+    w.leave();
+    std::fflush(nullptr);
+    hurryThreads();
+    TerminateProcess(GetCurrentProcess(), UINT(code));
+    return code;
 }

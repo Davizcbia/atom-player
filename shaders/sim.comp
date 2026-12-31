@@ -1279,6 +1279,7 @@ void main()
     else { ha = H0.h[i].pos; hb = H1.h[i].pos; code = codeOf(m < 0.5 ? H0.h[i].col.w : H1.h[i].col.w); }
     vec3 home = mix(ha.xyz, hb.xyz, m);
     float kind = mix(ha.w, hb.w, step(0.5, m));
+    if (code > 4.5 && kind > 1.1 && u.i.x <= 0.3 && u.o.w < 0.5 && !(u.f.x >= 0.02 && u.g.x <= 0.02)) code = 1.0; // no world is built: it is a piece of the cover like the others (also in paint.comp)
     home.xy *= u.e.x;
     home.z *= u.e.y;
 

@@ -93,14 +93,19 @@ void shade(vec3 at, float size)
     M.d[n] = vec4(clip.xy / clip.w, clip.z / clip.w, max(px, 0.8) / sqrt(u.few.x));
 }
 
-void paint(vec4 ipos, vec4 ivel, vec4 col0, vec4 col1, vec3 home)
+void paint(vec4 ipos, vec4 ivel, vec4 col0, vec4 col1, vec4 homeAt)
 {
+    vec3 home = homeAt.xyz;
+    float how = homeAt.w;
     float seed = ivel.w;
     float m = clamp(u.misc.x * 2.0 - seed, 0.0, 1.0);
     m = m * m * (3.0 - 2.0 * m);
     vec3 col = mix(col0.rgb, col1.rgb, m);
     float told = m < 0.5 ? col0.w : col1.w;
     float code = floor(told / 1024.0); // see Cover.h
+    bool rest_ = code > 4.5 && how > 1.1 && u.few.z < 0.5 && !(u.world.x >= 0.02 && u.world.w > 0.5 && u.world.y <= 0.02); // the rest of the cover, as long as no world is built (also in sim.comp)
+    if (rest_ && u.own.x <= 0.3) { code = 1.0; col *= 1.0 - smoothstep(0.05, 0.3, u.own.x); }
+    if (code > 1.5 && code < 4.5) col *= mix(u.dense.y, 1.0, smoothstep(0.0, 0.3, u.own.x)); // in the whole cover as bright as it is there
     // Lines of one strand have one colour, taken from the cover: mostly the first, some the others.
     float strand = floor(hash(seed * 37.7 + 1.0) * (u.world.x > 0.02 ? u.world.z : 480.0));
     float lot = hash(strand * 2.17 + 5.0);
@@ -132,7 +137,7 @@ void paint(vec4 ipos, vec4 ivel, vec4 col0, vec4 col1, vec3 home)
         if (shape > 3.5 && shape < 4.5) strong = 0.6;
         // Few of them are real sparks, and the bass makes the whole place light up.
         if (shape < 4.5) strong *= 1.0 + 9.0 * step(0.985, hash(seed * 133.0));
-        behind = col * (1.0 - smoothstep(0.05, 0.45, u.own.x)); // the cover's own background
+        behind = rest_ ? vec3(0.0) : col * (1.0 - smoothstep(0.05, 0.45, u.own.x)); // the cover's own background
         visible = smoothstep(-8.2, -5.5, ipos.z) * (1.0 - smoothstep(2.4, 3.4, ipos.z));
         if (shape < 1.5) { // brightest near the subject, thinning out towards the ends of the lines
             float own2 = hash(strand * 1.37 + 8.0);
@@ -620,5 +625,5 @@ void main()
     else if (u.misc.x >= 1.0) col0 = col1 = H1.h[i].col;
     else { col0 = H0.h[i].col; col1 = H1.h[i].col; }
     hide(i, ipos, col0, col1);
-    paint(ipos, ivel, col0, col1, (u.misc.x < 0.5 ? H0.h[i].pos : H1.h[i].pos).xyz);
+    paint(ipos, ivel, col0, col1, (u.misc.x < 0.5 ? H0.h[i].pos : H1.h[i].pos));
 }
