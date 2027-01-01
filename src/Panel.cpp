@@ -89,6 +89,7 @@ void Choices::load(const QString& file)
     high = std::clamp(s.value("highlights", 1).toInt(), 0, 2);
     wide = s.value("wide", 1).toInt() != 0;
     sand = s.value("startSand", 1).toInt() != 0;
+    flicker = s.value("strobe", 0).toInt() != 0; // (until round 136 "flicker", on by itself: too much)
     for (int k = 0; k < 2; ++k) {
         const QString at = QLatin1String(k ? "next" : "desk");
         keys[k].mods = s.value(at + "KeyMods", keys[k].mods).toInt() & 15;
@@ -126,6 +127,7 @@ void Choices::save(const QString& file) const
     s.setValue("highlights", high);
     s.setValue("wide", wide);
     s.setValue("startSand", sand);
+    s.setValue("strobe", flicker);
     for (int k = 0; k < 2; ++k) {
         const QString at = QLatin1String(k ? "next" : "desk");
         s.setValue(at + "KeyMods", keys[k].mods);
@@ -386,6 +388,7 @@ void Panel::act(const Hit& h)
     case High: choices.high = h.which; break;
     case Wide: choices.wide = h.which; break;
     case Sand: choices.sand = h.which; break;
+    case Flicker: choices.flicker = h.which; break;
     case DeskNow: recording_ = -1; if (desk) desk(); return;
     case KeyRecord: recording_ = recording_ == h.which ? -1 : h.which; keyNote_[h.which].clear(); return;
     case KeyOff: recording_ = -1; choices.keys[h.which] = {}; keyNote_[h.which].clear(); if (keyChanged) keyChanged(); break;
@@ -705,6 +708,9 @@ void Panel::paint()
         y += 46;
         title("启动动画（风吹散沙子）");
         row(y, {text("开"), text("关")}, choices.sand ? 0 : 1, Sand, {1, 0});
+        y += 46;
+        title("闪光（强：像现场那样频闪）");
+        row(y, {text("柔和"), text("强")}, choices.flicker ? 1 : 0, Flicker, {0, 1});
         y += 50;
         for (int k = 0; k < told_.size(); ++k) { // the first line stands out
             const QFont f = font(k ? 12 : 13);

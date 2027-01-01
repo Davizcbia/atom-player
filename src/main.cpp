@@ -393,6 +393,7 @@ struct Show {
         const Choices& c = panel.choices;
         for (int k = 0; k < kScenes; ++k) conductor.allow(k, c.on[k]);
         conductor.setOrder(Order(c.order), salt_);
+        conductor.setMild(!c.flicker);
         perform();
         suit();
     }

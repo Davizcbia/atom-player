@@ -41,6 +41,7 @@ struct Choices {
     int hdr = 1;      // when the screen can; 0: never
     int high = 1;     // how much of the screen's brightness the lights take: 0 little, 1 most, 2 all
     int wide = 1;     // colours beyond sRGB when the screen has them
+    int flicker = 0;  // the places after the Sphere's shows: 0 the light only breathes with the beat, 1 the hard flicker of the shows
     int sand = 1;     // the sand that is blown away at the start
     // As the desktop's picture (Desk): the key that goes there and back, anywhere in Windows (RegisterHotKey's MOD_ numbers and
     // virtual key; 0: none), on which screen, whether it rests while a full-screen window covers it, whether it starts there.
@@ -98,7 +99,7 @@ public:
 
 private:
     template <class T> using Own = std::unique_ptr<T>;
-    enum What { Close, Tab, Order_, All, None, Switch, Play, Auto, Preset, Mode, Fps, Rate, Many, Most, Sharp, Smooth, Thrift, Hdr, High, Wide, Sand, DeskNow, KeyRecord, KeyOff, DeskScreen, DeskRest, DeskStart, Updates, Wished, Language };
+    enum What { Close, Tab, Order_, All, None, Switch, Play, Auto, Preset, Mode, Fps, Rate, Many, Most, Sharp, Smooth, Thrift, Hdr, High, Wide, Sand, Flicker, DeskNow, KeyRecord, KeyOff, DeskScreen, DeskRest, DeskStart, Updates, Wished, Language };
     struct Hit { QRectF at; What what; int which; };
     void paint();
     int pointed(const QPointF& in) const; // which of hits_

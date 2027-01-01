@@ -40,7 +40,8 @@ The download is still 0.2.1. If you build the app yourself, you also get:
 - **No keys for single scenes.** Use the side panel: the mouse, the wheel, or `↑` `↓` and `Enter`; a right click leaves a scene out.
 - **Better listening.** The scene no longer changes in the middle of a drop, and the program that is really playing is found faster.
 - **Covers.** A subject is recognised more often; a cover without one is shown whole.
-- **The colours of the new places** come from the cover now. Their grains are finer, and they follow the beat more strongly.
+- **The colours of the new places** come from the cover now. Their grains are finer: every drum throws them outwards, and they come back before the next.
+- **Flashing.** The light of the new places only breathes with the beat. "Display" in the side panel has a stronger setting that strobes as the shows did. **Do not turn it on if flashing light can harm you or someone watching** (photosensitive epilepsy).
 - **The phoenix** flies past nebulas that are real volumetric clouds now: solid bodies with depth, flown past from far to near, with rolling heads, shadows in the folds and light shining through their edges.
 - **"Go Back"**: every burst lies a little differently, and its lines are drawn by single grains.
 - **Closing** the app no longer crashes or hangs now and then.
@@ -151,7 +152,8 @@ Atom Player 是一个 Windows 小程序，适合放在副屏、电视或者桌�
 - **去掉了一个场景一个按键**：在侧边栏里选，可以用鼠标、滚轮，或者 `↑` `↓` 加 `Enter`；右键可以让一个场景不再自动出现。
 - **听得更准**：爆点中途不再换场景，也能更快找到真正在放歌的那个程序。
 - **封面**：更容易认出主体；没有主体的封面会完整显示。
-- **新场景的颜色**现在跟着封面走，粒子更细，律动也更强。
+- **新场景的颜色**现在跟着封面走，粒子更细：每个鼓点都会把它们往外推一下，再收回来。
+- **闪光**：新场景的光默认只随拍子轻轻起伏。侧边栏的“显示”页里可以改成“强”，会像现场那样频闪。**如果你或旁边的人对闪光敏感（光敏性癫痫），请不要打开。**
 - **凤凰**飞过的星云改成了真正的体积云：有厚度、有前后，镜头直接从旁边飞过去；云絮会翻卷，褶子里有阴影，边缘透光。
 - **“Go Back”**：每次炸开都稍有不同，线条由一颗颗粒子画出来。
 - **退出**时不再偶尔崩溃或卡住。

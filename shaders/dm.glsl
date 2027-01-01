@@ -10,6 +10,8 @@ layout(std140, binding = 0) uniform U {
     vec4 glow[8];  // their colours; w: how soft
     vec4 end;      // haze over all rgb, bloom
     vec4 beat;     // how strong the beat is just now, seconds since it struck, how hard; how far away the middle of the place is
+    vec4 gate;     // what of it is lit just now: the solid lights, their light in the air, the grains; how white the grains are
+    vec4 beat2;    // the drum before the last: seconds since, how hard; how long the grains take to fly out, to come back
 } u;
 const float F = 1371.;
 #define FIGURE vec2(.5, .5) // of the song's picture (binding 6): the upper left quarter who is in the doorway, the upper right who is the statue, the lower half the lettering
@@ -76,13 +78,16 @@ void grain(vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides)
     if (L < r * 1.2) { put(q, r, I, chance); return; }
     int n = clamp(int(L / (r * 1.1)) + 1, 2, 28); I *= pow(float(n), -.62); for (int k = 0; k < n; k++) put(mix(q0, q, (float(k) + chance) / float(n)), r, I, chance);
 }
+float fling(float t, float up, float back) { return t <= 0. ? 0. : smoothstep(0., up, t) * exp(-max(t - up, 0.) / back); }
+float thrown(float ago, float late) { return u.beat.z * fling(u.beat.y - ago - late, u.beat2.z, u.beat2.w) + u.beat2.y * fling(u.beat2.x - ago - late, u.beat2.z, u.beat2.w); } // how far out it is just now, or so long ago
 // What was one coarse grain is three fine ones, close to where it lay and a few of them further off: most of them faint, now and then a bright point.
 void dust(uint i, bool line, vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides) // line: of a name or a mark; these stay as fine and as sharp as they were drawn
 {
-    // With every beat a wave runs out through the place, from what stands in its middle: it shoves the dust aside and lights it as it goes by. Between the beats all of it is a little darker.
-    vec3 from = p - vec3(0., -.6, -u.beat.w); float far = length(from * vec3(1., 1., .55)) + .01, at = (far - 27. * u.beat.y) / (1.5 + 5. * u.beat.y), wave = u.beat.z * exp(-at * at) * exp(-2.4 * u.beat.y);
-    vec3 shove = from / far * (.30 * wave + .05 * u.beat.x) * smoothstep(.4, 3., far); I *= .80 + .42 * u.beat.x + 1.15 * wave;
-    if (line) { p += shove * .25; p0 += shove * .25; grain(p0, p, R * .80, I * .95, chance, hides); return; } p += shove; p0 += shove; R *= 1. + .22 * wave;
+    // Every drum throws the dust outwards from what stands in the middle, those further away a moment later; it comes back until the next. Most of it goes a little way, some of it far, so that
+    // a line stays a line and sheds sparks. As far on the picture near by as far away. (In the recordings the grains hardly feel the beat; here one is meant to see that they do.)
+    vec3 from = p - vec3(0., -.6, -u.beat.w); float far = length(from * vec3(1., 1., .55)) + .01, late = min(far / 250., .06), now = thrown(0., late), was = thrown(u.size.w, late); vec4 own1 = rnd(i, 211u);
+    float much = .30 * clamp(-p.z / 14., .25, 2.4) * (line ? .16 : .40 + 2.3 * own1.x * own1.x * own1.x * own1.x) * smoothstep(.2, 2.5, far); vec3 to = normalize(from * vec3(1., 1., .22) / (length(from * vec3(1., 1., .22)) + .01) /* aside, hardly at us: there they would grow coarse */ + (line ? vec3(0.) : (own1.yzw - .5) * vec3(.9, .9, .5) + .35 * vec3(-from.y, from.x, 0.) / far));
+    p += to * much * now; p0 += to * much * was; I *= .96 + .10 * min(now, 1.5); if (line) { grain(p0, p, R * .80, I * .95, chance, hides); return; } R *= 1. + .07 * min(now, 1.3); // (light goes with the square of it: more would be a flash)
     for (int n = 0; n < 3; n++) { vec4 g = rnd(i * 3u + uint(n), 131u); vec3 o = (g.xyz - .5) * R * (2.0 + 13. * g.w * g.w * g.w) * vec3(1., 1., .8); float own = fract(g.w * 71.3 + g.x * 9.7); grain(p0 + o, p + o, R * (.44 + .26 * own * own), I * (.46 + 1.7 * own * own * own * own), fract(chance + .618 * float(n)), hides); }
 }
 // The artist's name: letters one unit high round the origin -> along a line from a to b (their feet), as high as h of the 1080 rows there; bow: how far its middle rises

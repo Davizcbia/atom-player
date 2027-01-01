@@ -13,5 +13,7 @@ struct DomeShot {
     float tone[4][3] = {{1.f, .005f, .006f}, {1.f, .17f, .010f}, {1.f, .66f, .16f}, {1.f, .97f, 1.f}};
     float lamp[8][4] = {}, glow[8][4] = {};
     float haze[3] = {}, bloom = .10f, fade = 1, grains = 1;
+    float gate[4] = {1, 1, 1, 0};    // what is lit: the solid lights, their light in the air, the grains (these follow a sixtieth of a second later); how white the grains are
+    float beat2[4] = {9, 0, .06f, .21f}; // the drum before it: how long since, how hard; how long the grains take to fly out, and to come back
     float beat[4] = {0, 9, 0, 0};    // the beat: how strong just now, how long since it struck, how hard it struck
 };

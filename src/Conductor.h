@@ -165,6 +165,7 @@ public:
     // What is said of its song meanwhile is kept (asked_), so it comes in at the right place.
     void eggLater(bool later) { later_ = later; }
     bool eggWaits() const { return asked_.on; }
+    void setMild(bool mild) { mild_ = mild; } // no hard flicker
     void setDome(bool ready) { domeReady_ = ready; } // Dome has made its places
     void setAspect(float wide) { aspect_ = wide; } // the window's width by its height
     double eggTime() const { return show_; }
@@ -187,7 +188,7 @@ private:
     void enter(Scene s);
     void dome(double dt, const Features& f);
     DomeDirector director_;
-    bool domeReady_ = false, domeDrop_ = false, domeLate_ = false;
+    bool mild_ = true, domeReady_ = false, domeDrop_ = false, domeLate_ = false;
     float domeIn_ = 0;
     double domeSwift_ = 0.45;
     void running(double dt, const Features& f);

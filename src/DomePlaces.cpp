@@ -290,6 +290,8 @@ void lamps(Dome::Place& o)
     for (int k = 0; k < 150000; ++k) { const float z = 6 + 44 * std::pow(m.r(), .9f), g = 3.14159265f * m.r(), c = std::cos(g), s1 = std::sin(g); m.put((c < 0 ? -1.f : 1.f) * 10.8f * std::pow(std::abs(c), .45f), kGround + 15.5f * std::pow(s1, .7f), -z, 10, m.r(), m.r()); }
     // contour lines: bundles that run along the walls and climb a storey where something stands
     for (float side : {-1.f, 1.f}) for (int n = 0; n < 11; ++n) { const float base = kGround + (n < 6 ? .35f + .34f * float(n) : 5.4f + .34f * float(n - 6)), at = 17 + 1.1f * float(n % 6), at2 = 33 - .9f * float(n % 6); for (float z = 6; z < 48; z += .020f + .0016f * z) { const float up = 1 / (1 + std::exp(-(z - at) * 2.2f)) - 1 / (1 + std::exp(-(z - at2) * 2.2f)); m.put(side * (10.4f + .25f * std::sin(z * .3f)), base + 4.2f * up * (n < 6 ? 1.f : .6f), -z, 16, float(n) / 11, m.r()); } }
+    // what shows how the hall runs away from us: the foot of each wall and the rail the lamps hang on, both towards the orb
+    for (float side : {-1.f, 1.f}) for (int n = 0; n < 2; ++n) for (float z = 5; z < 49; z += .012f + .0013f * z) m.put(side * (n ? 5.f : 10.3f), n ? 6.75f : kGround + .05f, -z, 18, n ? 1.f : 0.f, m.r());
     for (int n = 0; n < 9; ++n) { const float r = 3.6f + .62f * float(n); for (float g = .05f; g < 3.09f; g += .016f / (r / 4)) m.put(std::cos(g) * r * .92f, -1.7f + std::sin(g) * r * 1.08f, -49.f + .5f * float(n), 17, float(n) / 9, m.r()); }
     for (int k = 0; k < 42000; ++k) { const float z = 4 + 46 * std::pow(m.r(), .8f); m.put((m.r() * 2 - 1) * std::min(36.f, z * .98f), kGround, -z, 14, m.r(), m.r()); }
     for (int k = 0; k < 26000; ++k) { const float z = 5 + 40 * m.r(); m.put((m.r() * 2 - 1) * std::min(10.5f, z * .85f), kGround + 12 * m.r(), -z, 13, m.r(), m.r()); }
@@ -301,7 +303,7 @@ void lamps(Dome::Place& o)
         six([&](int u, int w) { return Dome::Vertex{x - side * .10f * 11 * (1 - float(w)) * .0f + (float(u) - .5f) * 9, y - 11.5f * (1 - float(w)), z, {40, float(k), side, 1}, float(u), float(w)}; });
         six([&](int u, int w) { return Dome::Vertex{x + (float(u) - .5f) * 1.5f, y + (float(w) - .5f) * 1.1f, z + .02f, {41, float(k), side, 1}, float(u), float(w)}; }); }
     for (int k = 4; k >= 0; --k) for (float side : {-1.f, 1.f}) six([&](int u, int w) { return Dome::Vertex{side * 5 + (float(u) - .5f) * 9, kGround + .02f, -LZ[k] + (float(w) - .5f) * 7, {38, float(k), side, 1}, float(u), float(w)}; });
-    for (float side : {-1.f, 1.f}) six([&](int u, int w) { const float a = (float(u) - .5f) * 11, b = (float(w) - .5f) * 11; return Dome::Vertex{side * 7.7f + a * .72f, kGround + 3.1f + b, -19.f - side * a * .69f, {43, 0, side, 1}, float(u), float(w)}; });
+    for (float side : {-1.f, 1.f}) six([&](int u, int w) { const float a = (float(u) - .5f) * 11, b = (float(w) - .5f) * 11; return Dome::Vertex{side * 8.3f + a * .24f, kGround + 3.1f + b, -19.5f + side * a * .971f, {43, 0, side, 1}, float(u), float(w)}; }); // they lean on the side walls: the outer edge is the nearer one, and the taller
 }
 
 // Levity, 18:40 to 23:00; Wooli, 2:14 to 3:12. Where the planets are is worked out in dm_planets.comp; the bubble is drawn round the origin and put in its place there.
