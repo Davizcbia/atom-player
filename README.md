@@ -32,10 +32,12 @@ The download is still 0.2.1. If you build the app yourself, you also get:
 |---|---|
 | ![A sunken land under a shaft of light](docs/images/crater.webp) | ![The hall with windows overhead](docs/images/vault.webp) |
 | ![Planets round the name](docs/images/planets.webp) | ![The round door](docs/images/portal.webp) |
+| ![Opening the side panel](docs/images/panel-open.webp) | ![Choosing a scene, then a drop](docs/images/panel-drop.webp) |
 
 - **15 new places in 13 scenes,** modelled on what the screen of the Sphere showed at live shows: gates and halls, pillars, a sunken land, planets, a wall of fire. The artist's logo or name, or the person on the cover, stands in them.
 - **41 scenes in the list.** Six older ones that looked much like another were merged into it, and the aurora now belongs to the first easter egg alone.
-- **No keys for single scenes.** Click a scene's name in the side panel instead.
+- **A new side panel.** No box any more: all 41 scenes are beams of light that come in from the left edge, in the colours of the cover, and move with the music. Point at one and it throws its scene into the air, moving to the beat of your song; click and that picture fills the window. Opening the panel cuts the whole picture into the beams, closing it lets them out again, and at a drop they shoot across the screen.
+- **No keys for single scenes.** Use the side panel: the mouse, the wheel, or `↑` `↓` and `Enter`; a right click leaves a scene out.
 - **Better listening.** The scene no longer changes in the middle of a drop, and the program that is really playing is found faster.
 - **Covers.** A subject is recognised more often; a cover without one is shown whole.
 - **The colours of the new places** come from the cover now. Their grains are finer, and they follow the beat more strongly.
@@ -145,7 +147,8 @@ Atom Player 是一个 Windows 小程序，适合放在副屏、电视或者桌�
 
 - **15 处新的地方，分在 13 个场景里**，参考了 Sphere 现场大屏上的画面：大门和长廊、石柱、陨石谷、星球、火墙等。里面放的是当前歌手的 logo 或名字，或者封面上的人。
 - **列表里一共 41 个场景**：六个和别的场景很像的老场景合并掉了，极光只留在第一个彩蛋里。
-- **去掉了一个场景一个按键**：在侧边栏里点场景名字来选。
+- **全新的侧边栏**：没有面板了，41 个场景是从屏幕左边射进来的 41 道光，颜色跟着封面，随音乐跳动。指到哪道光，它就把那个场景投到空中，画面踩着你这首歌的拍子动；点一下，画面冲满整个窗口。打开侧边栏时，整个画面会被切成这些光，关掉时再射回去；遇到 drop，它们会一齐射穿屏幕。
+- **去掉了一个场景一个按键**：在侧边栏里选，可以用鼠标、滚轮，或者 `↑` `↓` 加 `Enter`；右键可以让一个场景不再自动出现。
 - **听得更准**：爆点中途不再换场景，也能更快找到真正在放歌的那个程序。
 - **封面**：更容易认出主体；没有主体的封面会完整显示。
 - **新场景的颜色**现在跟着封面走，粒子更细，律动也更强。

@@ -19,7 +19,9 @@ const QHash<QString, QString>& book()
             {"效果", "Scenes"}, {"性能", "Quality"}, {"显示", "Display"}, {"壁纸", "Desktop"}, {"更新", "Updates"},
             // scenes
             {"自动切换时", "When changing by itself"}, {"跟着曲风", "By genre"}, {"随机", "Random"}, {"按顺序", "In order"}, {"已开 %1 / %2", "%1 of %2 on"}, {"全选", "All"}, {"全取消", "None"},
-            {"停在「%1」，点这里恢复自动", "Staying on “%1”. Back to automatic"}, {"全部关掉时，只显示封面", "With all of them off, only the cover shows"},
+            {"停在「%1」", "Staying on “%1”"}, {"恢复自动", "Resume"},
+            {"停在这里", "Staying here"}, {"正在放", "On now"}, {"点一下就放", "Click to show"}, {"会自动出现", "Comes by itself"}, {"不自动出现", "Left out"},
+            {"封面和名字", "Cover and name"}, {"走廊和门", "Halls and gates"}, {"宇宙和天空", "Space and sky"}, {"光和粒子", "Light and particles"}, {"只显示封面", "Only the cover"},
             // quality
             {"%1 万", "%1"}, {"一键设置", "Presets"}, {"省电", "Saving"}, {"均衡", "Balanced"}, {"最好", "Best"}, {"方式", "What comes first"}, {"画面优先", "Picture"}, {"流畅优先", "Smoothness"},
             {"帧率固定，粒子随显卡的余力自动增减。", "The frame rate is fixed; the number of particles follows what your graphics card can spare."},

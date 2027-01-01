@@ -109,8 +109,18 @@ constexpr Scene goesWith(Scene s)
 constexpr bool shelved(Scene s) { return s == Scene::Feathers || s == Scene::Aurora || goesWith(s) != s; } // the aurora is kept for the first easter egg
 constexpr int shownScenes() { int n = 0; for (int k = 0; k < kScenes; ++k) n += !shelved(Scene(k)); return n; }
 constexpr int kShown = shownScenes();
+// As they stand in the side bar, in four groups; "in order" goes the same way.
+constexpr Scene kList[kShown] = {
+    Scene::Form, Scene::Drift, Scene::Shatter, Scene::Sand, Scene::Threads, Scene::Screens, Scene::Bolt, Scene::Giant,
+    Scene::Arch, Scene::Gate, Scene::Vault, Scene::Pillars, Scene::Cocoon, Scene::Lantern, Scene::Nave, Scene::Portal, Scene::Dome, Scene::Halo,
+    Scene::Stars, Scene::Warp, Scene::Hole, Scene::Galaxy, Scene::Planets, Scene::Silk, Scene::Crater, Scene::Nebula, Scene::Eye, Scene::Land,
+    Scene::Fountain, Scene::Confetti, Scene::Plumes, Scene::Fire, Scene::Burst, Scene::Speakers, Scene::Beams, Scene::Shell, Scene::Nodes, Scene::Rope, Scene::Current, Scene::Field, Scene::Arcs};
+constexpr int kGroups = 4, kGroupFrom[kGroups + 1] = {0, 8, 18, 28, kShown};
+constexpr int placeOf(Scene s) { for (int k = 0; k < kShown; ++k) if (kList[k] == goesWith(s)) return k; return -1; }
+constexpr bool listWhole() { for (int k = 0; k < kScenes; ++k) { int n = 0; for (Scene s : kList) n += int(s) == k; if (n != (shelved(Scene(k)) ? 0 : 1)) return false; } return true; }
+static_assert(listWhole());
 const char* sceneName(Scene s);
-enum class Order { Music, Random, Row }; // which place comes next: by the kind of music, any, one after the other as they stand in Scene
+enum class Order { Music, Random, Row }; // which place comes next: by the kind of music, any, one after the other as they stand in kList
 
 // Decides what the particles do from what the music does: calm, the cover holds together; louder,
 // it drifts apart; a silence then a hit, and everything goes off.

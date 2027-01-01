@@ -5,9 +5,11 @@
 #include <QFont>
 #include <QImage>
 #include <QRectF>
+#include <QVector3D>
 #include <QStringList>
 #include <array>
 #include <functional>
+#include <future>
 #include <vector>
 
 // What can be chosen in the side bar; kept in settings.ini beside the program.
@@ -65,11 +67,12 @@ public:
     void stopRecording() { recording_ = -1; dirty_ = true; }
     void setKeyNote(int which, const QString& n) { if (n != keyNote_[which]) { keyNote_[which] = n; dirty_ = true; } }
     bool open() const { return open_; }
-    void setOpen(bool o) { open_ = o; seen_ = 0; dirty_ = true; }
+    void setOpen(bool o) { if (o != open_ && tab_ == 0) (o ? openAt_ : closeAt_) = 0; (o ? closeAt_ : openAt_) = 9; open_ = o; seen_ = 0; dirty_ = true; }
     void setTab(int t) { tab_ = t; dirty_ = true; }
     void setScreen(const QStringList& told) { if (told != told_) { told_ = told; dirty_ = true; } } // about the screen, to be read
-    // What goes on: for the side bar's last lines. hz: the screen's rate; battery: is there one at all, onIt: the computer runs on it and saves, saving: nothing was chosen by hand meanwhile.
-    struct Now { int scene = -1, forced = -1, fps = 0, thousands = 600, smooth = 4, sharp = 100; double hz = 60; bool battery = false, onIt = false, saving = false, lowered = false, slow = false, solid = false; };
+    // What goes on: for the side bar's last lines, and for its light: the sound, the cover's colours; live: 1 Stage::blurred is this very picture, 2 Dome::picture is, 0 neither. hz: the screen's rate; battery: is there one at all, onIt: the computer runs on it and saves, saving: nothing was chosen by hand meanwhile.
+    struct Now { int scene = -1, forced = -1, fps = 0, thousands = 600, smooth = 4, sharp = 100; double hz = 60; bool battery = false, onIt = false, saving = false, lowered = false, slow = false, solid = false;
+        double beat = 0; float bass = 0, mid = 0, high = 0, kick = 0; QVector3D palette[3]{{0.2f, 0.7f, 0.4f}, {0.5f, 0.9f, 0.7f}, {1, 1, 1}}; int live = 0, drops = 0; };
     void setNow(const Now& n);
     void setSmooths(const std::vector<int>& s) { smooths_ = s; dirty_ = true; } // what the card can do
     const Update* update = nullptr;  // what is known about new versions
@@ -80,7 +83,10 @@ public:
     // Each tells whether it was meant for the panel.
     bool move(const QPointF& at);
     bool press(const QPointF& at);
+    bool pressRight(const QPointF& at); // on a beam: does that scene come by itself
     void release();
+    bool key(int step);  // to the next beam, or the one before; false: not now
+    bool enter();        // shows the one that is thrown
     bool dragging() const { return drag_ >= 0; }
     bool wheel(const QPointF& at, double by);
     static std::vector<int> rates(double hz); // 0 (as fast as the screen) and those that go into it
@@ -91,16 +97,20 @@ public:
     bool init(QRhi* rhi, QRhiRenderPassDescriptor* pass);
 
 private:
+    template <class T> using Own = std::unique_ptr<T>;
     enum What { Close, Tab, Order_, All, None, Switch, Play, Auto, Preset, Mode, Fps, Rate, Many, Most, Sharp, Smooth, Thrift, Hdr, High, Wide, Sand, DeskNow, KeyRecord, KeyOff, DeskScreen, DeskRest, DeskStart, Updates, Wished, Language };
     struct Hit { QRectF at; What what; int which; };
     void paint();
+    int pointed(const QPointF& in) const; // which of hits_
     void act(const Hit& h);
-    QRectF box() const { return QRectF(12, 12, kWide, window_.height() - 24); }
-    bool over(const QPointF& at) const { return open_ && box().contains(at); }
-    static constexpr double kWide = 316, kRow = 42;
+    // No panel with an edge: the dark comes in from the left and everything stands in it.
+    double full() const { return window_.height(); }
+    QRectF box() const { return QRectF(0, 0, kWide, full()); }
+    bool over(const QPointF& at) const { return open_ && (box().contains(at) || (tab_ == 0 && seenCard_ > 0.3 && card().contains(at))); }
+    static constexpr double kWide = 356;
     std::vector<Hit> hits_;
     bool open_ = false, dirty_ = true;
-    int recording_ = -1;
+    int recording_ = -1, under_ = -1;
     QString keyNote_[2];
     int tab_ = 0, now_ = -1, forced_ = -1;
     Now state_;
@@ -112,13 +122,48 @@ private:
     Choices::Perf shown() const { return !state_.onIt ? choices.perf : choices.awayByHand ? choices.away : Choices::thrifty(choices.perf); }
     Choices::Perf& mine(); // the ones that a choice changes now
     double slide_ = 0, seen_ = 9, button_ = 0, scroll_ = 0, scrollTo_ = 0, most_ = 0, ratio_ = 1;
+    // The scenes are beams of light that come in from the left edge, one under the other, all of them at once: each a strip of its scene's
+    // picture, as long as the music has it. The one under the mouse throws its picture, like a projector.
+    struct Rows { double top, pitch, gap, thick; }; // in points; gap: between two groups
+    Rows rows() const;
+    double rowAt(int place) const { const Rows w = rows(); int g = 0; while (place >= kGroupFrom[g + 1]) ++g; return w.top + place * w.pitch + g * w.gap + w.pitch / 2; }
+    int placeUnder(const QPointF& at) const;      // -1: none
+    QRectF card() const;                          // the thrown picture
+    int pointed_ = -1, shown_ = -1, before_ = -1; // places in kList: under the mouse, thrown now, thrown before it
+    double cardY_ = -1, seenCard_ = 0, mix_ = 1, time_ = 0, kickAge_ = 9, kick_ = 0, kickWas_ = 0, page_ = 1, need_ = 0;
+    std::array<float, kShown> long_{}, light_{}, strip_{}; // how long, how bright; where in its picture the strip is cut
+    QColor accent_{52, 188, 90};
+    QImage atlas_;
+    std::future<std::pair<QImage, std::array<float, kShown>>> coming_;
+    bool asked_ = false, cornered_ = false;
+    void fetchAtlas();
+    // Four beats of every scene, twenty-four pictures, played by the beat of the song that is on: as a strip in each beam, whole on the thrown picture.
+    std::array<QImage, 2> loops_;                 // just read: of shown_, of before_
+    Own<QRhiTexture> film_[2], strips_;
+    QImage stripes_;
+    std::future<QImage> coming2_;
+    std::future<std::pair<int, QImage>> film_coming_;
+    int filmOf_[2] = {-1, -1};                    // whose they are
+    double turned_ = 0, loopAt_ = 0, beatWas_ = 0, filmThere_[2] = {0, 0};
+    void fetchFilm();
+    // A click: the thrown picture comes out over the whole window and falls apart into grains, the scene itself stands behind it.
+    int burst_ = -1, byHand_ = -1;
+    double burstAt_ = 9;
+    QRectF burstFrom_;
+    void launch(int place);
+    // Opening cuts the picture into as many slices as there are beams and draws them in to the left; closing lets them out again.
+    double openAt_ = 9, closeAt_ = 9, dropAt_ = 9;  // seconds since; since a drop: then all the beams go through the whole window
+    int dropsWas_ = -1;
+    bool whole() const { return burst_ >= 0 || openAt_ < 1 || closeAt_ < 0.7 || dropAt_ < 2; } // not only the left side is drawn on
+    double yaw_ = 0.2, pitch_ = 0;                  // how the thrown picture hangs in the air
+    QRhiTexture* source_ = nullptr;
+    Own<QRhiTexture> pictures_;
     std::array<float, kScenes> knob_{};
     QSizeF window_{1600, 900};
     QPointF mouse_{-99, -99};
     QImage image_;
     QStringList told_;
 
-    template <class T> using Own = std::unique_ptr<T>;
     QRhi* rhi_ = nullptr;
     QRhiRenderPassDescriptor* pass_ = nullptr;
     Own<QRhiBuffer> numbers_;

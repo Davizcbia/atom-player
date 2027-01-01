@@ -1,5 +1,6 @@
 #include "Panel.h"
 #include <QFile>
+#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <QFontMetricsF>
@@ -12,6 +13,11 @@ namespace {
 const char* const kNames[kScenes] = {"封面成形", "封面漂浮", "爆裂", "拱门", "沙化", "细丝", "碗", "垂线", "圆环", "穹顶", "喷泉", "纸屑", "烟柱", "歌手 logo", "星流", "光球", "云团", "音箱",
     "光球尘雾", "旋涡之眼", "旷野", "舞台灯", "封面屏幕墙", "光速", "光环隧道", "黑洞", "双星系", "烟花球", "极光", "光环和羽毛", "光绳", "连线光球", "电流网", "粒子球", "流线场", "断弧",
     "石门", "天窗长廊", "立像柱廊", "名字闪电", "石柱", "光茧和光门", "光门", "陨石谷", "丝网星云", "灯廊", "星球", "霓虹柱廊", "线描教堂", "火", "圆门"};
+const char* const kGroupNames[kGroups] = {"封面和名字", "走廊和门", "宇宙和天空", "光和粒子"};
+constexpr double kPad = 28, kNameWide = 250, kCardWide = 520, kCardTall = 325; // the words' picture: the page, beside it the scenes' names, then what stands on the thrown picture
+static_assert(kShown == 41); // panel.frag has as many beams
+constexpr int kHead = 18, kNumbers = 4 * (kHead + kShown); // panel.frag's U
+constexpr int kAcross = 8, kDown = (kShown + kAcross - 1) / kAcross, kCellWide = 320, kCellTall = 200; // the scenes' pictures in one
 struct Set { const char* name; Choices::Perf perf; };
 const Set kSets[3] = {{"省电", {1, 600, 0, 60, 600, 75, 0}}, {"均衡", {1, 600, 0, 120, 1200, 100, 0}}, {"最好", {1, 600, 0, 0, 2400, 100, 0}}};
 const int kFps[4] = {60, 120, 240, 0}, kSharp[5] = {50, 75, 100, 125, 150}, kSmooth[5] = {0, 1, 2, 4, 8};
@@ -146,29 +152,132 @@ void Panel::step(double dt, const QSizeF& window, double ratio)
 {
     if (window != window_ || ratio != ratio_) { window_ = window; ratio_ = ratio; dirty_ = true; }
     auto glide = [&](double& v, double to, double seconds) { if (v == to) return false; v += (to - v) * (1 - std::exp(-dt / seconds)); if (std::abs(v - to) < 0.002) v = to; return true; };
-    glide(slide_, open_ ? 1 : 0, 0.075);
+    glide(slide_, open_ ? 1 : 0, open_ ? 0.15 : 0.075);
     seen_ += dt;
     glide(button_, !open_ && seen_ < 2.5 ? 1 : 0, 0.10);
-    if (!open_ && slide_ <= 0) return;
+    fetchAtlas();
+    time_ += dt;
+    { // the loops go by the song's beat; where it stands still, on by themselves
+        const double by = state_.beat - beatWas_;
+        beatWas_ = state_.beat;
+        loopAt_ = std::fmod(loopAt_ + (by > 0 && by < 0.5 ? by : dt * 1.8), 4.0);
+        if (by > 0 && by < 0.5) { double off = std::fmod(state_.beat - loopAt_ + 400.0, 4.0); if (off > 2) off -= 4; loopAt_ = std::fmod(loopAt_ + off * (1 - std::exp(-dt / 0.2)) + 4.0, 4.0); }
+    }
+    burstAt_ += dt;
+    openAt_ += dt;
+    closeAt_ += dt;
+    dropAt_ += dt;
+    if (dropsWas_ >= 0 && state_.drops > dropsWas_ && open_ && tab_ == 0) dropAt_ = 0;
+    dropsWas_ = state_.drops;
+    if (burstAt_ > 1.3) burst_ = -1;
+    // The cover's first colour, bright enough to be read.
+    {
+        QVector3D c = state_.palette[0];
+        const float most = std::max({c.x(), c.y(), c.z(), 0.02f});
+        c = c / most * 0.80f + QVector3D(0.20f, 0.20f, 0.20f);
+        const QColor to = QColor::fromRgbF(c.x(), c.y(), c.z());
+        if (std::abs(to.red() - accent_.red()) + std::abs(to.green() - accent_.green()) + std::abs(to.blue() - accent_.blue()) > 9) { accent_ = to; dirty_ = true; }
+    }
+    if (state_.kick > 0.25f && kickAge_ > 0.12) { kickAge_ = 0; kickWas_ = state_.kick; } else kickAge_ += dt;
+    kick_ = std::max(kick_ * std::exp(-dt / 0.16), double(state_.kick));
+    if (!open_ && slide_ <= 0) { seenCard_ = 0; shown_ = pointed_ = -1; page_ = tab_ == 0; if (closeAt_ > 0.7) long_.fill(0); return; }
     scrollTo_ = std::clamp(scrollTo_, 0.0, most_);
     if (std::abs(scroll_ - scrollTo_) > 0.3) { glide(scroll_, scrollTo_, 0.06); dirty_ = true; } else if (scroll_ != scrollTo_) { scroll_ = scrollTo_; dirty_ = true; }
-    for (int k = 0; k < kScenes; ++k) { double v = knob_[k]; if (glide(v, choices.on[k] ? 1 : 0, 0.05)) { knob_[k] = float(v); dirty_ = true; } }
+    for (int k = 0; k < kScenes; ++k) { double v = knob_[k]; if (glide(v, choices.on[k] ? 1 : 0, 0.07)) knob_[k] = float(v); }
+    glide(page_, tab_ == 0 ? 1 : 0, 0.07);
+    // Which one is thrown. It stays while the mouse is on its picture.
+    const bool held = byHand_ < 0 && tab_ == 0 && open_ && seenCard_ > 0.3 && card().contains(mouse_);
+    if (!held) pointed_ = tab_ != 0 || !open_ ? -1 : byHand_ >= 0 ? byHand_ : placeUnder(mouse_);
+    if (burstAt_ < 1.0) pointed_ = -1; // the picture is on its way over the window
+    if (pointed_ >= 0 && pointed_ != shown_) { before_ = seenCard_ > 0.05 ? shown_ : -1; if (before_ < 0) cardY_ = -1; shown_ = pointed_; mix_ = before_ < 0 ? 1 : 0; dirty_ = true; }
+    fetchFilm();
+    glide(seenCard_, pointed_ >= 0 ? 1 : 0, pointed_ >= 0 ? 0.07 : 0.11);
+    if (seenCard_ <= 0) { shown_ = before_ = -1; cardY_ = -1; }
+    if (mix_ < 1) mix_ = std::min(1.0, mix_ + dt / 0.20);
+    { // it hangs a little turned towards the one who looks, and follows the mouse
+        const QRectF c = card();
+        const bool on = shown_ >= 0 && c.contains(mouse_);
+        const double x = on ? (mouse_.x() - c.center().x()) / c.width() : 0.14 * std::sin(time_ * 0.55), y = on ? (mouse_.y() - c.center().y()) / c.height() : 0.16 * std::sin(time_ * 0.43 + 1);
+        glide(yaw_, 0.20 - 0.42 * x, 0.12);
+        glide(pitch_, 0.34 * y, 0.12);
+    }
+    if (shown_ >= 0) {
+        const double tall = card().height(), to = std::clamp(rowAt(shown_) - tall * 0.5, 24.0, std::max(24.0, full() - tall - 24));
+        if (cardY_ < 0) cardY_ = to; else if (!held) glide(cardY_, to, 0.06);
+    }
+    // How long each beam is: the bass below, the high sounds above, each with a will of its own; a drum runs through all of them upwards.
+    const int now = now_ < 0 ? -1 : placeOf(Scene(now_));
+    const double rest = tab_ == 0 && open_ && placeUnder(mouse_) >= 0 ? 0.35 : 1; // calmer while one chooses
+    const Rows w = rows();
+    for (int k = 0; k < kShown; ++k) {
+        const double u = (k + 0.5) / kShown, h = std::fmod(std::sin(k * 12.9898 + 4.1) * 43758.5453, 1.0);
+        auto near_to = [&](double at, double wide) { const double d = (u - at) / wide; return std::exp(-d * d); };
+        const double sound = 1.15 * state_.high * near_to(0.10, 0.24) + 1.0 * state_.mid * near_to(0.48, 0.24) + 1.0 * state_.bass * near_to(0.90, 0.24);
+        const double will = 0.60 + 0.40 * std::sin(time_ * (1.7 + 1.9 * std::abs(h)) + k * 2.399);
+        const double run = kickWas_ * std::exp(-std::pow((u - (1.02 - kickAge_ * 2.6)) / 0.07, 2)) * std::exp(-kickAge_ * 1.5);
+        double to = 78 + 44 * std::abs(h) + rest * (165 * std::min(1.1, sound) * will + 70 * run) + 7 * std::sin(time_ * 0.8 + k * 0.55), bright = 0.62 + 0.30 * sound * will + 0.35 * run;
+        if (pointed_ >= 0) { const double d = (k - pointed_) * w.pitch / 34; to += 74 * std::exp(-d * d); bright *= 0.72 + 0.5 * std::exp(-d * d); }
+        if (k == now) { to = std::max(to, 150.0) + 40 + 22 * kick_; bright = 1.15 + 0.25 * kick_; }
+        const double on = knob_[int(kList[k])];
+        to = 26 + (to - 26) * (k == now ? 1 : on);
+        bright *= k == now ? 1 : 0.16 + 0.84 * on;
+        if (k == pointed_) { to = std::max(to, 176.0); bright = 1.25; }
+        if (dropAt_ < 2) { // the drop: all of them at once, from the middle outwards
+            const double a = dropAt_ - 0.0035 * std::abs(k - kShown / 2), s = a > 0 ? std::exp(-std::pow(a / 0.62, 2.0)) : 0;
+            to += s * (window_.width() * (0.80 + 0.35 * std::abs(h)) - to);
+            bright = std::max(bright, 0.3 + on) + 0.9 * s;
+        }
+        const double v = long_[k], slow = to > v ? 0.035 : 0.13;
+        long_[k] = float(v + (to - v) * (1 - std::exp(-dt / slow)));
+        light_[k] = float(light_[k] + (bright - light_[k]) * (1 - std::exp(-dt / 0.06)));
+    }
     if (dirty_) paint();
 }
 
+Panel::Rows Panel::rows() const
+{
+    const double top = 92, room = std::max(60.0, full() - top - 128), gap = room > 420 ? 24 : room > 250 ? 8 : 4, pitch = (room - (kGroups - 1) * gap) / kShown;
+    return {top + (room > 420 ? 16 : 0), room > 420 ? pitch - 16.0 / kShown : pitch, gap, std::min(pitch * 0.62, pitch - 1.5)};
+}
+int Panel::placeUnder(const QPointF& at) const
+{
+    const Rows w = rows();
+    if (at.x() < 0 || at.x() > kWide) return -1;
+    for (int g = 0; g < kGroups; ++g) {
+        const double y = at.y() - w.top - g * w.gap;
+        const int k = int(std::floor(y / w.pitch));
+        if (k >= kGroupFrom[g] && k < kGroupFrom[g + 1]) return k;
+    }
+    return -1;
+}
+QRectF Panel::card() const
+{
+    const double wide = std::clamp(window_.width() - kWide - 30, 160.0, kCardWide), tall = wide * kCardTall / kCardWide;
+    return QRectF(kWide + 4, cardY_, wide, tall);
+}
+
+int Panel::pointed(const QPointF& in) const
+{
+    for (size_t k = 0; k < hits_.size(); ++k) if (hits_[k].at.contains(in)) return int(k);
+    return -1;
+}
 bool Panel::move(const QPointF& at)
 {
     seen_ = 0;
+    if (at != mouse_) byHand_ = -1;
     const bool was = over(mouse_);
     mouse_ = at;
-    if (drag_ >= 0) { drag(at.x() - box().x()); return true; }
+    if (drag_ >= 0) { drag(at.x()); return true; }
     const bool is = over(at);
-    if (was || is) dirty_ = true;
+    const int on = is ? pointed(at) : -1; // drawn again only when something else is under the mouse
+    if (was != is || on != under_) dirty_ = true;
+    under_ = on;
     return is;
 }
 bool Panel::wheel(const QPointF& at, double by)
 {
     if (!over(at)) return false;
+    if (tab_ == 0) { turned_ += by; while (std::abs(turned_) >= 120) { key(turned_ > 0 ? -1 : 1); turned_ -= turned_ > 0 ? 120 : -120; } return true; }
     scrollTo_ = std::clamp(scrollTo_ - by * 0.9, 0.0, most_);
     return true;
 }
@@ -182,8 +291,48 @@ bool Panel::press(const QPointF& at)
         return true;
     }
     if (!over(at)) return false;
-    const QPointF in = at - box().topLeft();
+    if (tab_ == 0) {
+        if (shown_ >= 0 && seenCard_ > 0.3 && card().contains(at)) { // on the picture: its lower right corner says whether it comes by itself
+            const QPointF in = at - card().bottomRight();
+            if (in.x() > -130 && in.y() > -44) act({{}, Switch, int(kList[shown_])}); else launch(shown_);
+            return true;
+        }
+        if (const int k = placeUnder(at); k >= 0) { launch(k); return true; }
+    }
+    const QPointF in = at;
     for (const Hit& h : std::vector<Hit>(hits_)) if (h.at.contains(in)) { act(h); break; }
+    return true;
+}
+void Panel::launch(int place)
+{
+    const bool there = now_ >= 0 && place == placeOf(Scene(now_));
+    if (!there) { // (the one that is on has nothing to come from)
+        burst_ = place;
+        burstAt_ = 0;
+        burstFrom_ = place == shown_ && seenCard_ > 0.1 ? card() : QRectF(0, rowAt(place) - rows().thick / 2, 200, rows().thick);
+    }
+    act({{}, Play, int(kList[place])});
+}
+bool Panel::key(int step)
+{
+    if (!open_ || tab_ != 0) return false;
+    const int from = byHand_ >= 0 ? byHand_ : pointed_ >= 0 ? pointed_ : now_ >= 0 ? placeOf(Scene(now_)) - (step > 0 ? 1 : -1) : -1;
+    byHand_ = ((from + step) % kShown + kShown) % kShown;
+    dirty_ = true;
+    return true;
+}
+bool Panel::enter()
+{
+    if (!open_ || tab_ != 0 || shown_ < 0) return false;
+    launch(shown_);
+    return true;
+}
+bool Panel::pressRight(const QPointF& at)
+{
+    if (!over(at)) return false;
+    mouse_ = at;
+    const int k = tab_ != 0 ? -1 : shown_ >= 0 && seenCard_ > 0.3 && card().contains(at) ? shown_ : placeUnder(at);
+    if (k >= 0) act({{}, Switch, int(kList[k])});
     return true;
 }
 // Along a slider: what it stands at is shown at once and taken when it is let go.
@@ -218,7 +367,7 @@ void Panel::act(const Hit& h)
     if (h.what >= Preset && h.what <= Smooth) choices.hint = 0;
     switch (h.what) {
     case Close: setOpen(false); return;
-    case Tab: tab_ = h.which; scroll_ = scrollTo_ = 0; recording_ = -1; return;
+    case Tab: if (tab_ == h.which) return; tab_ = h.which; scroll_ = scrollTo_ = 0; recording_ = -1; return;
     case Play: if (play) play(h.which); return;
     case Auto: if (play) play(-1); return;
     case Order_: choices.order = h.which; break;
@@ -229,7 +378,7 @@ void Panel::act(const Hit& h)
     case Mode: mine().mode = h.which; break;
     case Fps: mine().fps = h.which; break;
     case Rate: mine().rate = h.which; break;
-    case Many: case Most: drag_ = h.what; track_ = h.at.adjusted(12, 0, -12, 0); slidTo_ = h.what == Most ? shown().most : shown().many; drag(mouse_.x() - box().x()); return;
+    case Many: case Most: drag_ = h.what; track_ = h.at; slidTo_ = h.what == Most ? shown().most : shown().many; drag(mouse_.x()); return;
     case Sharp: mine().sharp = h.which; break;
     case Smooth: mine().smooth = h.which; break;
     case Thrift: choices.thrift = h.which; break;
@@ -250,153 +399,196 @@ void Panel::act(const Hit& h)
     if (changed) changed();
 }
 
+// The scenes' pictures, read on another thread and put into one; for each where its brightest strip is.
+void Panel::fetchAtlas()
+{
+    if (coming_.valid() && coming_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { auto got = coming_.get(); atlas_ = std::move(got.first); dirty_ = true; }
+    if (coming2_.valid() && coming2_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) stripes_ = coming2_.get();
+    if (asked_) return;
+    asked_ = true;
+    coming2_ = std::async(std::launch::async, [] { return QImage(QStringLiteral(":/thumbs/loops/strips.jpg")).convertToFormat(QImage::Format_RGB32); });
+    coming_ = std::async(std::launch::async, [] {
+        std::pair<QImage, std::array<float, kShown>> out;
+        out.second.fill(0.5f);
+        { // the letters' files are read here, not when the side bar opens (a quarter of a second)
+            QImage a(64, 64, QImage::Format_ARGB32_Premultiplied);
+            QPainter p(&a);
+            for (int weight : {int(QFont::Normal), int(QFont::DemiBold)}) { p.setFont(font(13, weight)); p.drawText(QRectF(0, 0, 64, 64), 0, QString::fromUtf8("效果 Ab")); }
+        }
+        out.first = QImage(kAcross * kCellWide, kDown * kCellTall, QImage::Format_ARGB32_Premultiplied);
+        out.first.fill(Qt::black);
+        QPainter p(&out.first);
+        for (int k = 0; k < kShown; ++k) {
+            const QImage one = QImage(QStringLiteral(":/thumbs/%1.jpg").arg(QLatin1String(sceneName(kList[k])))).convertToFormat(QImage::Format_RGB32);
+            out.second[size_t(k)] = 0.5f;
+            if (one.isNull()) continue;
+            p.drawImage(QRect(k % kAcross * kCellWide, k / kAcross * kCellTall, kCellWide, kCellTall), one);
+        }
+        return out;
+    });
+}
+
+// The loop of the one that is thrown, read on another thread. What the one before had goes on meanwhile.
+void Panel::fetchFilm()
+{
+    if (shown_ >= 0 && filmOf_[0] != shown_ && filmOf_[0] >= 0 && filmOf_[0] == before_ && filmOf_[1] != before_) { // it becomes the one before
+        std::swap(film_[0], film_[1]);
+        std::swap(loops_[0], loops_[1]);
+        std::swap(filmOf_[0], filmOf_[1]);
+        std::swap(filmThere_[0], filmThere_[1]);
+        filmOf_[0] = -1;
+        made_ = -1;
+    }
+    if (film_coming_.valid() && film_coming_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto got = film_coming_.get();
+        if (got.first == shown_) { loops_[0] = std::move(got.second); filmOf_[0] = got.first; filmThere_[0] = 1; }
+    }
+    if (shown_ >= 0 && filmOf_[0] != shown_) {
+        filmThere_[0] = 0;
+        if (!film_coming_.valid()) film_coming_ = std::async(std::launch::async, [k = shown_] { return std::pair(k, QImage(QStringLiteral(":/thumbs/loops/%1.jpg").arg(QLatin1String(sceneName(kList[k])))).convertToFormat(QImage::Format_RGB32)); });
+    }
+}
+
 void Panel::paint()
 {
     dirty_ = false;
     fresh_ = true;
     hits_.clear();
-    const QSizeF size = box().size();
-    const QSize want(qRound(size.width() * ratio_), qRound(size.height() * ratio_));
+    const QSizeF size(kWide, full());
+    const QSize want(qRound((kWide + kNameWide + kCardWide) * ratio_), qRound(std::max(full(), kCardTall) * ratio_));
     if (want.isEmpty()) return;
-    if (image_.size() != want) image_ = QImage(want, QImage::Format_RGBA8888_Premultiplied);
-    image_.setDevicePixelRatio(ratio_);
+    if (image_.size() != want) image_ = QImage(want, QImage::Format_ARGB32_Premultiplied);
     image_.fill(Qt::transparent);
     QPainter p(&image_);
     p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-    const QPointF mouse = over(mouse_) ? mouse_ - box().topLeft() : QPointF(-99, -99);
-    const QColor strong(235, 238, 242), weak(235, 238, 242, 150), fill(255, 255, 255, 26), chosen(255, 255, 255, 64), green(52, 188, 90);
-    const double left = 16, right = size.width() - 16, wide = right - left;
+    p.scale(ratio_, ratio_);
+    const QPointF mouse = over(mouse_) ? mouse_ : QPointF(-99, -99);
+    const QColor strong(242, 244, 247), weak(235, 238, 242, 150), light = accent_;
+    auto thin = [&](double a) { QColor c = light; c.setAlphaF(float(a)); return c; };
+    const double left = kPad, right = size.width() - kPad, wide = right - left;
     auto say = [&](const QRectF& r, int flags, const QString& t, const QFont& f, const QColor& c) { p.setFont(f); p.setPen(c); p.drawText(r, flags, t); };
-    auto slab = [&](const QRectF& r, double radius, const QColor& c) { p.setPen(Qt::NoPen); p.setBrush(c); p.drawRoundedRect(r, radius, radius); };
     auto hot = [&](const QRectF& r) { return r.contains(mouse); };
-    // What is below the pages' names. In a low window all of it moves with the wheel, otherwise only the list.
+    // The one shape here: light that comes from the left and dies away, with a hard bright head where it begins.
+    auto beam = [&](const QRectF& r, double much) {
+        QLinearGradient to(r.left(), 0, r.right(), 0);
+        to.setColorAt(0, thin(much)); to.setColorAt(0.55, thin(much * 0.36)); to.setColorAt(1, thin(0));
+        p.fillRect(r, to);
+        p.fillRect(QRectF(r.left(), r.top(), 2, r.height()), QColor(255, 255, 255, int(255 * std::min(1.0, much + 0.35))));
+    };
+    auto under = [&](double x, double y, double w) { // below the chosen word
+        QLinearGradient glow(0, y - 7, 0, y + 1);
+        glow.setColorAt(0, thin(0)); glow.setColorAt(1, thin(0.30));
+        p.fillRect(QRectF(x, y - 7, w, 8), glow);
+        p.fillRect(QRectF(x, y, w, 2), thin(1));
+    };
     QRectF area(0, 0, size.width(), size.height());
-    const bool low = size.height() < 520;
     auto reach = [&](const QRectF& a, What what, int which) { if (const QRectF b = a.intersected(area); !b.isEmpty()) hits_.push_back({b, what, which}); };
-    // One of several: they share a row.
-    auto row = [&](double y, const QStringList& names, int which, What what, const std::vector<int>& values) {
-        const QRectF all(left, y, wide, 34);
-        slab(all, 17, fill);
-        if (Words::english()) { // words are of very different lengths: each as wide as it needs, the rest shared; smaller if they do not fit
-            double size = 13, sum = 0;
-            auto need = [&](const QString& n) { return QFontMetricsF(font(size, QFont::DemiBold)).horizontalAdvance(n); };
-            for (; size > 10.5; size -= 1) { sum = 0; for (const QString& n : names) sum += need(n) + 10; if (sum <= wide - 6) break; }
-            // Equal parts where every word fits into one.
-            const double even = (wide - 6) / names.size();
-            bool equal = true;
-            for (const QString& n : names) equal &= need(n) + 10 <= even;
-            double from = left + 3;
-            for (int k = 0; k < names.size(); ++k) {
-                const double each = equal ? even : need(names[k]) + 10 + (wide - 6 - sum) / names.size();
-                const QRectF r(from, y + 3, each, 28);
-                from += each;
-                if (k == which) slab(r, 14, chosen); else if (hot(r)) slab(r, 14, QColor(255, 255, 255, 18));
-                say(r, Qt::AlignCenter, names[k], font(size, k == which ? QFont::DemiBold : QFont::Normal), k == which ? strong : weak);
-                reach(r, what, values[size_t(k)]);
-            }
-            return;
+    // One of several: plain words in a line, a stroke of light under the chosen one. They come closer and get smaller where they do not fit.
+    auto row = [&](double y, const QStringList& names, int which, What what, const std::vector<int>& values, double most = 14, double x0 = -1, double room = -1) {
+        if (x0 < 0) { x0 = left; room = wide; }
+        double points = most, between = 22, sum = 0;
+        auto need = [&](const QString& n) { return QFontMetricsF(font(points, QFont::DemiBold)).horizontalAdvance(n); };
+        for (;;) {
+            sum = 0;
+            for (const QString& n : names) sum += need(n);
+            if (sum + between * (names.size() - 1) <= room) break;
+            if (between > 12) between -= 2; else if (points > 10) points -= 1; else break;
         }
-        double parts = 0, from = left + 3; // among five, one with a long name is wider
-        auto part = [&](const QString& n) { return names.size() > 4 && n.size() > 3 && n[0].unicode() > 255 ? 1.45 : 1.0; };
-        for (const QString& n : names) parts += part(n);
         for (int k = 0; k < names.size(); ++k) {
-            const double each = (wide - 6) / parts * part(names[k]);
-            const QRectF r(from, y + 3, each, 28);
-            from += each;
-            if (k == which) slab(r, 14, chosen); else if (hot(r)) slab(r, 14, QColor(255, 255, 255, 18));
-            say(r, Qt::AlignCenter, names[k], font(13, k == which ? QFont::DemiBold : QFont::Normal), k == which ? strong : weak);
-            reach(r, what, values[size_t(k)]);
+            const double w = need(names[k]);
+            const QRectF r(x0, y, w, 26), all = r.adjusted(-between / 2, -2, between / 2, 6);
+            const bool is = k == which;
+            say(r.adjusted(0, 0, 8, 0), Qt::AlignLeft | Qt::AlignVCenter, names[k], font(points, is ? QFont::DemiBold : QFont::Normal), is ? strong : hot(all) ? QColor(242, 244, 247, 225) : weak);
+            if (is) under(x0, y + 27, w);
+            reach(all, what, values[size_t(k)]);
+            x0 += w + between;
         }
     };
-    auto button = [&](const QRectF& r, const QString& t, What what) { slab(r, r.height() / 2, hot(r) ? chosen : fill); say(r, Qt::AlignCenter, t, font(13), strong); reach(r, what, 0); };
+    auto button = [&](const QRectF& r, const QString& t, What what, int which, double much = 0.16) {
+        beam(r, hot(r) ? much + 0.22 : much);
+        say(r.adjusted(14, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, t, font(13, much > 0.3 ? QFont::DemiBold : QFont::Normal), strong);
+        reach(r, what, which);
+    };
 
-    say(QRectF(left + 2, 12, 200, 32), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Atom Player"), font(17, QFont::DemiBold), strong);
-    const QRectF close(right - 30, 13, 30, 30);
-    slab(close, 15, hot(close) ? chosen : fill);
-    p.setPen(QPen(strong, 1.6, Qt::SolidLine, Qt::RoundCap));
-    const QPointF c = close.center();
-    p.drawLine(c + QPointF(-4.5, -4.5), c + QPointF(4.5, 4.5));
-    p.drawLine(c + QPointF(-4.5, 4.5), c + QPointF(4.5, -4.5));
-    hits_.push_back({close, Close, 0});
-    { // the language, on every page: whoever cannot read the one finds the other
-        const QRectF all(right - 30 - 10 - 96, 14, 96, 28);
-        slab(all, 14, fill);
-        for (int k = 0; k < 2; ++k) {
-            const QRectF r(all.left() + 2 + k * 46, 16, 46, 24);
-            const bool is = choices.english == (k == 1);
-            if (is) slab(r, 12, chosen); else if (hot(r)) slab(r, 12, QColor(255, 255, 255, 18));
-            QFont f = font(12, is ? QFont::DemiBold : QFont::Normal);
-            if (!k) f.setFamilies({QStringLiteral("Microsoft YaHei UI")});
-            say(r, Qt::AlignCenter, k ? QStringLiteral("EN") : QString::fromUtf8("中文"), f, is ? strong : weak);
-            hits_.push_back({r, Language, k});
-        }
+    row(34, {text("效果"), text("性能"), text("显示"), text("壁纸"), text("更新")}, tab_, Tab, {0, 1, 2, 3, 4}, 15, left, wide - 30);
+    if (update && update->news()) { p.setPen(Qt::NoPen); p.setBrush(QColor(80, 235, 128)); p.drawEllipse(QPointF(right - 34, 36), 3, 3); }
+    {
+        const QRectF close(right - 14, 30, 34, 34);
+        p.setPen(QPen(hot(close) ? strong : weak, 1.6, Qt::SolidLine, Qt::FlatCap));
+        const QPointF c = close.center();
+        p.drawLine(c + QPointF(-5, -5), c + QPointF(5, 5));
+        p.drawLine(c + QPointF(-5, 5), c + QPointF(5, -5));
+        hits_.push_back({close, Close, 0});
     }
-    row(54, {text("效果"), text("性能"), text("显示"), text("壁纸"), text("更新")}, tab_, Tab, {0, 1, 2, 3, 4});
-    if (update && update->news()) { p.setPen(Qt::NoPen); p.setBrush(green); p.drawEllipse(QPointF(right - 10, 62), 3.4, 3.4); }
 
-    area = QRectF(6, 94, size.width() - 12, size.height() - 94 - 10);
-    p.setClipRect(area);
+    area = QRectF(0, 76, size.width(), size.height() - 76);
+    if (tab_ != 0) p.setClipRect(area);
     if (tab_ == 0) {
-        double y = 100 - (low ? scroll_ : 0);
-        say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text("自动切换时"), font(12), weak);
-        row(y + 24, {text("跟着曲风"), text("随机"), text("按顺序")}, choices.order, Order_, {0, 1, 2});
-        y += 70;
+        most_ = 0;
+        const Rows w = rows();
+        const int now = now_ < 0 ? -1 : placeOf(Scene(now_));
         int many = 0;
-        for (int k = 0; k < kScenes; ++k) many += choices.on[k] && !shelved(Scene(k));
-        say(QRectF(left + 2, y, 110, 30), Qt::AlignVCenter, text("已开 %1 / %2").arg(many).arg(kShown), font(12), weak);
-        button(QRectF(right - 152, y, 72, 30), text("全选"), All);
-        button(QRectF(right - 74, y, 74, 30), text("全取消"), None);
-        y += 38;
+        for (Scene s : kList) many += choices.on[size_t(s)];
+        // The groups' names stand in the gaps, the scenes' beside the page: the shader lays each of them at the end of its beam.
+        if (w.gap > 20) for (int g = 0; g < kGroups; ++g) say(QRectF(left, rowAt(kGroupFrom[g]) - w.pitch / 2 - 20, wide, 18), Qt::AlignVCenter, text(kGroupNames[g]), font(11), QColor(235, 238, 242, 120));
+        const double letters = std::clamp(std::floor(w.pitch * 0.74), 9.0, 15.0);
+        for (int k = 0; k < kShown; ++k) {
+            const bool on = choices.on[size_t(kList[k])], is = k == now;
+            if (w.pitch < 11) break; // no room for words: the mouse brings them
+            say(QRectF(kWide + 2, rowAt(k) - 12, kNameWide - 4, 24), Qt::AlignVCenter | Qt::AlignLeft, text(kNames[int(kList[k])]), font(is ? std::max(13.0, letters + 1) : letters, is ? QFont::DemiBold : QFont::Normal), is ? strong : QColor(235, 238, 242, on ? 190 : 80));
+        }
+        const double y = size.height() - 108;
         if (forced_ >= 0) { // a scene was asked for: it stays until one says otherwise
-            const QRectF r(left, y, wide, 34);
-            slab(r, 17, hot(r) ? QColor(52, 188, 90, 120) : QColor(52, 188, 90, 80));
-            say(r, Qt::AlignCenter, text("停在「%1」，点这里恢复自动").arg(text(kNames[forced_])), font(13), strong);
+            const QRectF r(0, y, kWide - 40, 30);
+            beam(r, hot(r) ? 0.62 : 0.42);
+            const QFont f = font(13), g = font(13, QFont::DemiBold);
+            const QString back = text("恢复自动");
+            const double need = QFontMetricsF(g).horizontalAdvance(back);
+            say(QRectF(left, r.top(), need + 4, 30), Qt::AlignVCenter | Qt::AlignLeft, back, g, strong);
+            say(QRectF(left + need + 14, r.top(), wide - need - 14, 30), Qt::AlignVCenter | Qt::AlignLeft, QFontMetricsF(f).elidedText(text("停在「%1」").arg(text(kNames[int(goesWith(Scene(forced_)))])), Qt::ElideRight, wide - need - 14), f, weak);
             reach(r, Auto, 0);
-            y += 42;
-        } else if (!many) { say(QRectF(left, y, wide, 26), Qt::AlignCenter, text("全部关掉时，只显示封面"), font(12), weak); y += 32; }
-        const QRectF list = low ? area : QRectF(6, y, size.width() - 12, size.height() - y - 10);
-        const double whole = kShown * kRow + (low ? y + scroll_ - area.top() : 0), first = low ? y : y - scroll_;
-        most_ = std::max(0.0, whole - list.height());
-        area = list;
-        p.save();
-        p.setClipRect(list);
-        for (int k = 0, place = 0; k < kScenes; ++k) {
-            if (shelved(Scene(k))) continue;
-            const QRectF r(left - 8, first + place++ * kRow, wide + 16, kRow);
-            if (!r.intersects(list)) continue;
-            const bool inside = list.contains(mouse);
-            const QRectF knob(right - 44, r.center().y() - 12, 42, 24), name(r.left(), r.top(), knob.left() - 8 - r.left(), kRow);
-            if (inside && hot(r)) slab(r.adjusted(0, 2, 0, -2), 11, QColor(255, 255, 255, 15));
-            const bool now = k == int(goesWith(Scene(now_)));
-            if (now) { p.setPen(Qt::NoPen); p.setBrush(green); p.drawEllipse(QPointF(left + 3, r.center().y()), 3.2, 3.2); }
-            say(QRectF(left + 14, r.top(), knob.left() - 22 - left, kRow), Qt::AlignVCenter, text(kNames[k]), font(14, now ? QFont::DemiBold : QFont::Normal), choices.on[k] || now ? strong : weak);
-            const double v = knob_[k];
-            slab(knob, 12, QColor(int(120 + (52 - 120) * v), int(124 + (188 - 124) * v), int(132 + (90 - 132) * v), int(90 + 165 * v)));
-            p.setBrush(QColor(236, 238, 240));
-            p.drawEllipse(QPointF(knob.left() + 12 + 18 * v, knob.center().y()), 9.6, 9.6);
-            reach(knob.adjusted(-6, -9, 10, 9), Switch, k);
-            reach(name, Play, k);
+        } else say(QRectF(left, y, wide, 30), Qt::AlignVCenter, text("自动切换时"), font(12), weak);
+        row(y + 34, {text("跟着曲风"), text("随机"), text("按顺序")}, choices.order, Order_, {0, 1, 2}, 13);
+        {
+            const QFont f = font(12);
+            const double b = QFontMetricsF(f).horizontalAdvance(text("全取消")), a = QFontMetricsF(f).horizontalAdvance(text("全选"));
+            const QRectF none(right - b, y + 72, b, 24), all(none.left() - 18 - a, y + 72, a, 24);
+            say(QRectF(left, y + 72, wide, 24), Qt::AlignVCenter, many ? text("已开 %1 / %2").arg(many).arg(kShown) : text("只显示封面"), f, weak);
+            say(all.adjusted(-2, 0, 4, 0), Qt::AlignVCenter, text("全选"), f, hot(all) ? strong : weak);
+            say(none.adjusted(-2, 0, 4, 0), Qt::AlignVCenter, text("全取消"), f, hot(none) ? strong : weak);
+            reach(all.adjusted(-8, -4, 8, 6), All, 0);
+            reach(none.adjusted(-8, -4, 8, 6), None, 0);
         }
-        p.restore();
-        if (most_ > 0) { // where one is in the list
-            const double tall = std::max(30.0, list.height() * list.height() / whole);
-            slab(QRectF(size.width() - 8, list.top() + (list.height() - tall) * std::clamp(scroll_ / most_, 0.0, 1.0), 3, tall), 1.5, QColor(255, 255, 255, 60));
+        if (shown_ >= 0) { // on the thrown picture
+            const double x = kWide + kNameWide, cw = kCardWide, ch = kCardTall;
+            const int k = int(kList[shown_]);
+            const bool on = choices.on[size_t(k)], is = shown_ == now;
+            say(QRectF(x + 20, ch - 92, cw - 40, 54), Qt::AlignLeft | Qt::AlignVCenter, text(kNames[k]), font(40, QFont::Bold), QColor(255, 255, 255));
+            say(QRectF(x + 21, ch - 37, cw - 160, 20), Qt::AlignLeft | Qt::AlignVCenter, is ? (forced_ >= 0 ? text("停在这里") : text("正在放")) : text("点一下就放"), font(13), QColor(255, 255, 255, 190));
+            const QPointF at = (mouse_ - card().topLeft()) * (cw / std::max(1.0, card().width()));
+            const bool near_it = card().contains(mouse_) && at.x() > cw - 130 && at.y() > ch - 44;
+            cornered_ = near_it;
+            const QFont f = font(13, QFont::DemiBold);
+            const QString t = on ? text("会自动出现") : text("不自动出现");
+            const double need = QFontMetricsF(f).horizontalAdvance(t);
+            say(QRectF(x + cw - 20 - need, ch - 37, need + 2, 20), Qt::AlignLeft | Qt::AlignVCenter, t, f, QColor(255, 255, 255, near_it ? 255 : on ? 215 : 140));
+            if (on || near_it) p.fillRect(QRectF(x + cw - 20 - need, ch - 15, need, 2), on ? thin(1) : QColor(255, 255, 255, 90));
         }
-    } else if (tab_ == 4) {
+        } else if (tab_ == 4) {
         double y = 100 - scroll_;
-        auto title = [&](const char* t) { say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
+        auto title = [&](const char* t) { say(QRectF(left, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
         auto words = [&](const QString& t, const QColor& c, double size = 12, int weight = QFont::Normal) {
             const QFont f = font(size, weight);
             const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 4, 900), Qt::TextWordWrap, t).height();
-            say(QRectF(left + 2, y, wide - 4, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
+            say(QRectF(left, y, wide - 4, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
             y += tall + 8;
         };
         auto press = [&](const QRectF& r, const QString& t, Wish w, bool main) {
-            slab(r, r.height() / 2, main ? (hot(r) ? QColor(52, 188, 90, 150) : QColor(52, 188, 90, 105)) : hot(r) ? chosen : fill);
-            say(r, Qt::AlignCenter, t, font(13, main ? QFont::DemiBold : QFont::Normal), strong);
+            beam(r, (main ? 0.42 : 0.16) + (hot(r) ? 0.2 : 0));
+            say(r.adjusted(14, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, t, font(13, main ? QFont::DemiBold : QFont::Normal), strong);
             reach(r, Wished, w);
         };
-        const QColor soft(150, 220, 170), bad(255, 170, 150);
+        const QColor soft = thin(1), bad(255, 170, 150);
         const Update::State state = update ? update->state() : Update::Idle;
         const bool own = !update || update->own();
         words(text("现在是 %1 版%2").arg(Update::version(), own ? text("，自己编译的") : QString()), strong, 14, QFont::DemiBold);
@@ -410,8 +602,8 @@ void Panel::paint()
             for (const QString& one : Words::english() && !o.en.isEmpty() ? o.en : o.zh) words(text("· ") + one, weak);
             y += 2;
             if (state == Update::Fetching) {
-                slab(QRectF(left, y + 4, wide, 6), 3, QColor(255, 255, 255, 40));
-                slab(QRectF(left, y + 4, std::max(6.0, wide * update->part() / 100), 6), 3, QColor(52, 188, 90, 220));
+                p.fillRect(QRectF(left, y + 6, wide, 2), QColor(255, 255, 255, 46));
+                p.fillRect(QRectF(left, y + 6, std::max(6.0, wide * update->part() / 100), 2), thin(1));
                 y += 18;
                 words(text("正在下载，%1%").arg(update->part()), weak);
             } else {
@@ -451,19 +643,20 @@ void Panel::paint()
             y += 40;
             words(text("会重新打开程序，并且不再提醒现在这一版。你的设置和 logo 不变。"), weak);
         }
-        most_ = std::max(0.0, y + scroll_ + 6 - area.bottom());
+        need_ = y + scroll_ + 8;
+        most_ = std::max(0.0, need_ - full());
     } else if (tab_ == 3) {
         double y = 100 - scroll_;
-        auto title = [&](const char* t) { say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
+        auto title = [&](const char* t) { say(QRectF(left, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
         auto words = [&](const QString& t, const QColor& c) {
             const QFont f = font(12);
             const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 2, 500), Qt::TextWordWrap, t).height();
-            say(QRectF(left + 2, y, wide - 2, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
+            say(QRectF(left, y, wide - 2, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
             y += tall + 8;
         };
         const QRectF go(left, y, wide, 40);
-        slab(go, 20, hot(go) ? QColor(52, 188, 90, 150) : QColor(52, 188, 90, 105));
-        say(go, Qt::AlignCenter, text("设为壁纸"), font(14, QFont::DemiBold), strong);
+        beam(go, hot(go) ? 0.66 : 0.46);
+        say(go.adjusted(16, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, text("设为壁纸"), font(14, QFont::DemiBold), strong);
         reach(go, DeskNow, 0);
         y += 50;
         words(text("画面会铺满一个屏幕，放在桌面图标后面。你的壁纸不会被改，退出后桌面照旧。按快捷键或点任务栏右下角的图标回到窗口。"), weak);
@@ -473,11 +666,11 @@ void Panel::paint()
             const Choices::Hot& hk = choices.keys[which];
             const bool now = recording_ == which;
             const QRectF shown(left, y, wide - 132, 34), change(right - 126, y + 2, 64, 30), off(right - 58, y + 2, 58, 30);
-            slab(shown, 10, now ? QColor(52, 188, 90, 80) : fill);
-            say(shown, Qt::AlignCenter, now ? text("按下新的组合…") : hk.vk ? hk.name : text("没有"), font(14, QFont::DemiBold), now || hk.vk ? strong : weak);
+            beam(shown, now ? 0.5 : 0.14);
+            say(shown.adjusted(14, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, now ? text("按下新的组合…") : hk.vk ? hk.name : text("没有"), font(14, QFont::DemiBold), now || hk.vk ? strong : weak);
             reach(shown, KeyRecord, which);
-            slab(change, 15, hot(change) ? chosen : fill); say(change, Qt::AlignCenter, now ? text("取消") : text("更改"), font(13), strong); reach(change, KeyRecord, which);
-            slab(off, 15, hot(off) ? chosen : fill); say(off, Qt::AlignCenter, text("不用"), font(13), strong); reach(off, KeyOff, which);
+            say(change, Qt::AlignCenter, now ? text("取消") : text("更改"), font(13), hot(change) ? strong : weak); reach(change, KeyRecord, which);
+            say(off, Qt::AlignCenter, text("不用"), font(13), hot(off) ? strong : weak); reach(off, KeyOff, which);
             y += 42;
             if (now) words(text("要带 Ctrl、Alt 或 Win。Esc 取消。"), weak);
             if (!keyNote_[which].isEmpty()) words(keyNote_[which], QColor(255, 170, 150));
@@ -492,10 +685,15 @@ void Panel::paint()
         title("打开 Atom Player 时直接设为壁纸");
         row(y, {text("否"), text("是")}, choices.deskStart, DeskStart, {0, 1});
         y += 46;
-        most_ = std::max(0.0, y + scroll_ + 6 - area.bottom());
+        need_ = y + scroll_ + 8;
+        most_ = std::max(0.0, need_ - full());
     } else if (tab_ == 2) {
         double y = 100 - scroll_;
-        auto title = [&](const char* t) { say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
+        auto title = [&](const char* t) { say(QRectF(left, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
+        say(QRectF(left, y, wide, 22), Qt::AlignVCenter, QString::fromUtf8("语言 / Language"), font(12), weak); // in both: whoever cannot read the one finds the other
+        y += 24;
+        row(y, {QString::fromUtf8("中文"), QStringLiteral("English")}, choices.english, Language, {0, 1});
+        y += 46;
         title("HDR");
         row(y, {text("自动"), text("关闭")}, choices.hdr ? 0 : 1, Hdr, {1, 0});
         y += 46;
@@ -511,35 +709,42 @@ void Panel::paint()
         for (int k = 0; k < told_.size(); ++k) { // the first line stands out
             const QFont f = font(k ? 12 : 13);
             const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 2, 500), Qt::TextWordWrap, told_[k]).height();
-            say(QRectF(left + 2, y, wide - 2, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, told_[k], f, k ? weak : strong);
+            say(QRectF(left, y, wide - 2, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, told_[k], f, k ? weak : strong);
             y += tall + 6;
         }
-        most_ = std::max(0.0, y + scroll_ + 6 - area.bottom());
+        need_ = y + scroll_ + 8;
+        most_ = std::max(0.0, need_ - full());
     } else {
         const Choices::Perf shown = this->shown();
         double y = 100 - scroll_;
-        auto title = [&](const char* t) { say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
+        auto title = [&](const char* t) { say(QRectF(left, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
         auto words = [&](const QString& t, const QColor& c, double size = 12) {
             const QFont f = font(size);
             const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 4, 500), Qt::TextWordWrap, t).height();
-            say(QRectF(left + 2, y, wide - 4, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
+            say(QRectF(left, y, wide - 4, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
             y += tall + 8;
         };
         auto at = [](auto&& list, int v) { int k = 0; for (int one : list) { if (one == v) return k; ++k; } return -1; };
         // Its number stands to the right of its name.
         auto slider = [&](const char* name, What what, int value) {
             const int least = what == Most ? kLeastCap : kFewest, now = drag_ == what ? slidTo_ : value;
-            say(QRectF(left + 2, y, wide, 22), Qt::AlignVCenter, text(name), font(12), weak);
-            say(QRectF(left + 2, y, wide - 4, 22), Qt::AlignVCenter | Qt::AlignRight, many(now), font(13, QFont::DemiBold), strong);
+            say(QRectF(left, y, wide, 22), Qt::AlignVCenter, text(name), font(12), weak);
+            say(QRectF(left, y, wide - 4, 22), Qt::AlignVCenter | Qt::AlignRight, many(now), font(13, QFont::DemiBold), strong);
             y += 24;
-            const QRectF all(left, y, wide, 34), track = all.adjusted(12, 0, -12, 0);
+            const QRectF all(left, y, wide, 34), track = all;
             const double v = std::clamp(std::log(double(now) / least) / std::log(double(kMostOfAll) / least), 0.0, 1.0), x = track.left() + track.width() * v;
-            slab(QRectF(track.left() - 3, all.center().y() - 3, track.width() + 6, 6), 3, QColor(255, 255, 255, 40));
-            slab(QRectF(track.left() - 3, all.center().y() - 3, x - track.left() + 3, 6), 3, QColor(52, 188, 90, 200));
+            p.fillRect(QRectF(left, all.center().y() - 1, wide, 2), QColor(255, 255, 255, 46));
+            {
+                QLinearGradient to(left, 0, x, 0);
+                to.setColorAt(0, thin(0.25)); to.setColorAt(1, thin(1));
+                p.fillRect(QRectF(left, all.center().y() - 1, x - left, 2), to);
+            }
             const bool held = drag_ == what || (drag_ < 0 && QRectF(x - 14, all.top(), 28, 34).contains(mouse));
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(236, 238, 240));
-            p.drawEllipse(QPointF(x, all.center().y()), held ? 11 : 9.6, held ? 11 : 9.6);
+            const double tall = held ? 24 : 18;
+            QLinearGradient glow(x - 26, 0, x, 0);
+            glow.setColorAt(0, thin(0)); glow.setColorAt(1, thin(0.45));
+            p.fillRect(QRectF(x - 26, all.center().y() - tall / 2, 26, tall), glow);
+            p.fillRect(QRectF(x - 1.5, all.center().y() - tall / 2, 3, tall), QColor(255, 255, 255));
             reach(all, what, 0);
             y += 40;
         };
@@ -559,7 +764,7 @@ void Panel::paint()
         y += 40;
         words(shown.mode ? text("帧率固定，粒子随显卡的余力自动增减。") : text("粒子数量固定，帧率看显卡有多快。"), weak);
         y += 2;
-        if (choices.hint && !state_.saving) { words(text("这是你以前的设置，照旧保留。想让程序自己调，选“流畅优先”。"), QColor(150, 220, 170)); y += 2; }
+        if (choices.hint && !state_.saving) { words(text("这是你以前的设置，照旧保留。想让程序自己调，选“流畅优先”。"), thin(1)); y += 2; }
         if (shown.mode) {
             title("每秒几帧");
             const std::vector<int> all = rates(state_.hz);
@@ -593,7 +798,7 @@ void Panel::paint()
         }
         y += 4;
         words(text("现在每秒 %1 帧，%2粒子").arg(state_.fps).arg(many(state_.thousands)), strong, 13);
-        if (state_.onIt) words(state_.saving ? text("正在用电池，暂时换成省电的设置。插上电源后恢复；现在也可以改，只在用电池时算数。") : text("正在用电池，按你刚才改的来。插上电源后恢复原来的设置。"), QColor(150, 220, 170));
+        if (state_.onIt) words(state_.saving ? text("正在用电池，暂时换成省电的设置。插上电源后恢复；现在也可以改，只在用电池时算数。") : text("正在用电池，按你刚才改的来。插上电源后恢复原来的设置。"), thin(1));
         if (state_.slow && !shown.mode) words(text("显卡跟不上这么多粒子，没到设定的帧率。想更流畅，把粒子调少，或者选“流畅优先”。"), QColor(255, 190, 150));
         if (state_.lowered && shown.mode) {
             QStringList what;
@@ -602,7 +807,8 @@ void Panel::paint()
             if (!what.isEmpty()) words(text("为了保住帧率，") + what.join(text("，")) + text("。"), weak);
         }
         words(text("帧率越高越耗电。没有音乐时最多 60 帧。"), weak);
-        most_ = std::max(0.0, y + scroll_ + 6 - area.bottom());
+        need_ = y + scroll_ + 8;
+        most_ = std::max(0.0, need_ - full());
     }
 }
 
@@ -611,32 +817,53 @@ bool Panel::init(QRhi* rhi, QRhiRenderPassDescriptor* pass)
     rhi_ = rhi;
     pass_ = pass;
     for (int k = 0; k < kScenes; ++k) knob_[k] = choices.on[k] ? 1.f : 0.f;
-    numbers_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
+    numbers_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kNumbers * 4));
     return numbers_->create();
 }
 
 void Panel::upload(QRhiResourceUpdateBatch* u, const Stage& stage, const QSize& pixels)
 {
     pixels_ = pixels;
-    if (!numbers_ || (slide_ <= 0 && button_ <= 0)) return;
+    if (!numbers_ || (slide_ <= 0 && button_ <= 0 && closeAt_ >= 0.7)) return;
+    QRhiTexture* const live = state_.live == 2 && stage.dome.picture() ? stage.dome.picture() : stage.blurred(0);
     const QSize size = image_.isNull() ? QSize(1, 1) : image_.size();
-    bool again = !srb_ || made_ != stage.made();
+    bool again = !srb_ || made_ != stage.made() || live != source_;
+    source_ = live;
+    if (!pictures_ || !atlas_.isNull()) {
+        QImage a = atlas_;
+        if (a.isNull()) { a = QImage(1, 1, QImage::Format_ARGB32_Premultiplied); a.fill(Qt::black); }
+        pictures_.reset(rhi_->newTexture(QRhiTexture::BGRA8, a.size()));
+        pictures_->create();
+        u->uploadTexture(pictures_.get(), a);
+        atlas_ = {};
+        again = true;
+    }
+    auto bring = [&](Own<QRhiTexture>& to, QImage& from) {
+        if (to && from.isNull()) return;
+        QImage a = std::move(from);
+        from = {};
+        if (a.isNull()) { a = QImage(1, 1, QImage::Format_RGB32); a.fill(Qt::black); }
+        if (!to || to->pixelSize() != a.size()) { to.reset(rhi_->newTexture(QRhiTexture::BGRA8, a.size())); to->create(); again = true; }
+        u->uploadTexture(to.get(), a);
+    };
+    bring(strips_, stripes_);
+    for (int k = 0; k < 2; ++k) bring(film_[k], loops_[size_t(k)]);
     if (!words_ || words_->pixelSize() != size) {
-        words_.reset(rhi_->newTexture(QRhiTexture::RGBA8, size));
+        words_.reset(rhi_->newTexture(QRhiTexture::BGRA8, size));
         words_->create();
         again = true;
         fresh_ = true;
     }
     if (fresh_) {
         fresh_ = false;
-        if (image_.isNull()) { QImage none(1, 1, QImage::Format_RGBA8888_Premultiplied); none.fill(Qt::transparent); u->uploadTexture(words_.get(), none); }
+        if (image_.isNull()) { QImage none(1, 1, QImage::Format_ARGB32_Premultiplied); none.fill(Qt::transparent); u->uploadTexture(words_.get(), none); }
         else u->uploadTexture(words_.get(), image_);
     }
     if (again) {
         made_ = stage.made();
         using B = QRhiShaderResourceBinding;
         srb_.reset(rhi_->newShaderResourceBindings());
-        srb_->setBindings({B::uniformBuffer(0, B::FragmentStage, numbers_.get()), B::sampledTexture(1, B::FragmentStage, stage.blurred(3), stage.sampler()), B::sampledTexture(2, B::FragmentStage, words_.get(), stage.sampler())});
+        srb_->setBindings({B::uniformBuffer(0, B::FragmentStage, numbers_.get()), B::sampledTexture(1, B::FragmentStage, live, stage.sampler()), B::sampledTexture(3, B::FragmentStage, pictures_.get(), stage.sampler()), B::sampledTexture(4, B::FragmentStage, strips_.get(), stage.sampler()), B::sampledTexture(5, B::FragmentStage, film_[0].get(), stage.sampler()), B::sampledTexture(6, B::FragmentStage, film_[1].get(), stage.sampler()), B::sampledTexture(2, B::FragmentStage, words_.get(), stage.sampler())});
         srb_->create();
     }
     if (!pipe_) {
@@ -653,22 +880,40 @@ void Panel::upload(QRhiResourceUpdateBatch* u, const Stage& stage, const QSize& 
         pipe_->setRenderPassDescriptor(pass_);
         if (!pipe_->create()) { pipe_.reset(); return; }
     }
-    const double r = ratio_, off = (1 - slide_) * (kWide + 30);
+    const double r = ratio_;
     const QPointF d = mouse_ - QPointF(34, 34);
-    const float numbers[16] = {float(std::round((box().x() - off) * r)), float(std::round(box().y() * r)), float(size.width()), float(size.height()),
-                               float(24 * r), float(std::min(1.0, slide_ * 1.6)), float(button_), float(r),
-                               float(pixels.width()), float(pixels.height()), stage.output().format == Output::Linear ? 1.f : 0.f, stage.output().white,
-                               float(34 * r), float(34 * r), float(20 * r), (d.x() * d.x() + d.y() * d.y() < 22 * 22 ? 1.f : 0.f) + (update && update->news() ? 2.f : 0.f)};
-    u->updateDynamicBuffer(numbers_.get(), 0, sizeof numbers, numbers);
+    const Rows w = rows();
+    const QRectF c = card();
+    const int now = now_ < 0 ? -1 : placeOf(Scene(now_));
+    auto clean = [](QVector3D v) { const float most = std::max({v.x(), v.y(), v.z(), 0.02f}); return v / most; };
+    const QVector3D p0 = clean(state_.palette[0]), p1 = clean(state_.palette[1]);
+    float n[kNumbers] = {float(pixels.width()), float(pixels.height()), stage.output().format == Output::Linear ? 1.f : 0.f, stage.output().white,
+                         float(slide_), float(button_), float(r), float(std::fmod(time_, 3600.0)),
+                         34.f, 34.f, d.x() * d.x() + d.y() * d.y() < 24 * 24 ? 1.f : 0.f, update && update->news() ? 1.f : 0.f,
+                         float(w.top), float(w.pitch), float(w.gap), float(w.thick),
+                         float(kGroupFrom[1]), float(kGroupFrom[2]), float(kGroupFrom[3]), float(page_),
+                         float(c.x()), float(cardY_ < 0 ? 0 : cardY_), float(c.width()), float(c.height()),
+                         float(std::max(0, shown_)), float(std::max(0, before_)), float(mix_), float(shown_ < 0 ? 0 : seenCard_),
+                         float(now), burst_ < 0 ? float(state_.live) : 0.f, float(kick_), float(shown_ < 0 ? 0 : rowAt(shown_)),
+                         p0.x(), p0.y(), p0.z(), state_.bass, p1.x(), p1.y(), p1.z(), state_.high,
+                         float(size.width() / r), float(size.height() / r), float(kWide), float(kNameWide),
+                         float(kAcross), float(kDown), float(kCardWide), float(kCardTall), accent_.redF(), accent_.greenF(), accent_.blueF(), float(kShown),
+                         float(loopAt_ * 6), (shown_ >= 0 && filmOf_[0] == shown_) || (burst_ >= 0 && filmOf_[0] == burst_) ? 1.f : 0.f, before_ >= 0 && filmOf_[1] == before_ ? 1.f : 0.f, burst_ < 0 ? 9.f : float(burstAt_),
+                         float(burstFrom_.x()), float(burstFrom_.y()), float(burstFrom_.width()), float(burstFrom_.height()),
+                         float(std::max(0, burst_)), float(std::min(9.0, dropAt_)), 0.f, 0.f,
+                         float(yaw_), float(pitch_), 0.f, 0.f,
+                         float(std::min(9.0, openAt_)), float(std::min(9.0, closeAt_)), state_.live ? 1.f : 0.f, 0.f};
+    for (int k = 0; k < kShown; ++k) { float* to = n + 4 * (kHead + k); to[0] = long_[size_t(k)]; to[1] = light_[size_t(k)]; to[2] = strip_[size_t(k)]; to[3] = 0; }
+    u->updateDynamicBuffer(numbers_.get(), 0, sizeof n, n);
 }
 
 void Panel::draw(QRhiCommandBuffer* cb)
 {
-    if (!pipe_ || !srb_ || (slide_ <= 0 && button_ <= 0)) return;
-    const int wide = slide_ > 0 ? qRound((kWide + 60) * ratio_) : qRound(60 * ratio_), tall = slide_ > 0 ? pixels_.height() : qRound(60 * ratio_);
+    if (!pipe_ || !srb_ || (slide_ <= 0 && button_ <= 0 && closeAt_ >= 0.7)) return;
+    const int wide = slide_ > 0 ? qRound((seenCard_ > 0 ? card().right() + 260 : kWide + 230) * ratio_) : qRound(150 * ratio_), all = whole() ? pixels_.width() : 0, tall = slide_ > 0 || whole() ? pixels_.height() : qRound(90 * ratio_);
     cb->setGraphicsPipeline(pipe_.get());
     cb->setViewport(QRhiViewport(0, 0, float(pixels_.width()), float(pixels_.height())));
-    cb->setScissor(QRhiScissor(0, std::max(0, pixels_.height() - tall), std::min(wide, pixels_.width()), std::min(tall, pixels_.height())));
+    cb->setScissor(QRhiScissor(0, std::max(0, pixels_.height() - tall), std::min(std::max(wide, all), pixels_.width()), std::min(tall, pixels_.height())));
     cb->setShaderResources(srb_.get());
     cb->draw(3);
 }

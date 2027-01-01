@@ -106,6 +106,7 @@ struct Options {
     int panel = -1;            // --panel 0|1: with the side bar open, at that page
     QList<QPointF> clicks;     // --click x,y;x,y: pressed there, one after the other (tests)
     QPointF point{-99, -99};   // --point x,y: the mouse is there (tests)
+    QList<std::array<double, 3>> mouse; // --mouse t,x,y;t,x,y: pictures with the mouse on its way from one to the next (tests, films)
     double ratio = 1, wheel = 0; // --ratio 1.5: as on a screen with large letters; --wheel -600: turned that far at --point
     QStringList bench; // --bench all|form,drift: how long one picture of each scene takes on the graphics card
     bool live = false;
@@ -195,6 +196,7 @@ Options parse(const QStringList& args)
         else if (a == "--zoom") o.zoom = next().toFloat();
         else if (a == "--wheel") o.wheel = next().toDouble();
         else if (a == "--point") { const auto p = next().split(','); if (p.size() == 2) o.point = QPointF(p[0].toDouble(), p[1].toDouble()); }
+        else if (a == "--mouse") { for (const QString& c : next().split(';', Qt::SkipEmptyParts)) { const auto p = c.split(','); if (p.size() == 3) o.mouse << std::array<double, 3>{p[0].toDouble(), p[1].toDouble(), p[2].toDouble()}; } }
         else if (a == "--bench") o.bench = next().split(',', Qt::SkipEmptyParts);
         else if (a == "--floats") o.floats = true;
         else if (a == "--screen") o.screens = next().split(',', Qt::SkipEmptyParts);
@@ -495,6 +497,15 @@ struct Show {
         }
         if (changed || other) light();
         if ((paceSaid_ += dt) > 10) { paceSaid_ = 0; if (p.mode) say(QStringLiteral("pace: %1, %2").arg(at < kScenes ? sceneName(Scene(at)) : at == Pace::kFilm ? "egg 1" : at == Pace::kGoBack ? "go back" : "phoenix").arg(pace.note())); }
+    }
+    void tellPanel(Panel::Now& n) // what the side bar's light goes by
+    {
+        n.beat = conductor.look.beatAt;
+        n.bass = last.bass; n.mid = last.mid; n.high = last.high; n.kick = last.kick;
+        for (int k = 0; k < 3; ++k) n.palette[k] = conductor.look.palette[k];
+        n.live = conductor.egging() ? 0 : conductor.look.dome && conductor.look.domeOn > 0.5f ? 2 : 1; // the eggs draw straight to the screen
+        n.drops = conductor.drops();
+        panel.setNow(n);
     }
     void openPanel(QRhi* rhi, QRhiRenderPassDescriptor* pass)
     {
@@ -876,6 +887,8 @@ protected:
         case Qt::Key_Right: if (show_.options.pictures.isEmpty()) nextScene(1); else nextPicture(1); break;
         case Qt::Key_Left: if (show_.options.pictures.isEmpty()) nextScene(-1); else nextPicture(-1); break;
         case Qt::Key_F: case Qt::Key_F11: setVisibility(visibility() == FullScreen ? Windowed : FullScreen); break;
+        case Qt::Key_Down: case Qt::Key_Up: show_.panel.key(e->key() == Qt::Key_Down ? 1 : -1); break; // from beam to beam in the side bar
+        case Qt::Key_Return: case Qt::Key_Enter: show_.panel.enter(); break;
         case Qt::Key_Tab: show_.panel.setOpen(!show_.panel.open()); break;
         case Qt::Key_Escape: if (show_.panel.open()) show_.panel.setOpen(false); else if (visibility() == FullScreen) setVisibility(Windowed); break;
         default: break;
@@ -883,6 +896,7 @@ protected:
     }
     void mousePressEvent(QMouseEvent* e) override
     {
+        if (e->button() == Qt::RightButton) show_.panel.pressRight(e->position());
         if (e->button() != Qt::LeftButton) return;
         show_.hurrySand();
         last_ = e->position(); mine_ = show_.panel.press(e->position());
@@ -1209,7 +1223,7 @@ private:
             n.thousands = int(show_.active_); n.smooth = perf.mode ? show_.pace.smooth() : 0; n.sharp = perf.mode ? show_.pace.sharp() : perf.sharp;
             n.hz = show_.display.hz; n.battery = battery_; n.onIt = show_.onIt(); n.saving = show_.saving();
             n.lowered = perf.mode && show_.pace.lowered(); n.solid = perf.mode && show_.pace.smooth() < (perf.smooth ? perf.smooth : show_.smoothMost(perf.sharp)); n.slow = slow_;
-            show_.panel.setNow(n);
+            show_.tellPanel(n);
         }
         static const double cost = std::max(1.0, qEnvironmentVariable("ATOM_COST", "1").toDouble()); // tests: as if the card were so many times slower
         const double worked = work_.take() * cost;
@@ -1591,12 +1605,20 @@ int shoot(const Options& o)
             }
             want = *todo.begin();
             const bool last = t + dt >= want;
-            { Panel::Now n; n.scene = int(show->conductor.scene()); n.forced = show->conductor.forced(); n.fps = 240; n.hz = show->display.hz; n.battery = hasBattery(); n.onIt = show->onIt(); n.saving = show->saving(); const Choices::Perf p = show->perf(); n.thousands = p.mode ? 1080 : p.many; n.sharp = p.sharp; show->panel.setNow(n); }
+            { Panel::Now n; n.scene = int(show->conductor.scene()); n.forced = show->conductor.forced(); n.fps = 240; n.hz = show->display.hz; n.battery = hasBattery(); n.onIt = show->onIt(); n.saving = show->saving(); const Choices::Perf p = show->perf(); n.thousands = p.mode ? 1080 : p.many; n.sharp = p.sharp; show->tellPanel(n); }
+            if (!o.mouse.isEmpty()) {
+                int k = 0;
+                while (k + 1 < o.mouse.size() && o.mouse[k + 1][0] <= t) ++k;
+                const auto &a = o.mouse[k], &b = o.mouse[std::min(k + 1, int(o.mouse.size()) - 1)];
+                double f = b[0] > a[0] ? std::clamp((t - a[0]) / (b[0] - a[0]), 0.0, 1.0) : 0;
+                f = f * f * (3 - 2 * f);
+                show->panel.move(QPointF(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f));
+            }
             if (o.point.x() >= 0) { show->panel.move(o.point); if (frames == 40) show->panel.wheel(o.point, o.wheel); }
             show->panel.step(dt, QSizeF(o.size) / o.ratio, o.ratio);
             if (o.grow && frames == 60) { CoverData c = buildCover(covers[at].picture.isNull() ? placeholderCover() : covers[at].picture, &show->depth, o.grow, 5); c.picture = covers[at].picture; c.logos = covers[at].logos; c.signs = covers[at].signs; show->stage.setNext(std::move(c)); }
             if (show->stage.nextReady()) { say(QStringLiteral("grown after %1 pictures").arg(frames - 60)); show->stage.takeNext(); }
-            if (!show->options.clicks.isEmpty() && frames % 30 == 29) { show->panel.press(show->options.clicks.takeFirst()); show->panel.release(); }
+            if (!show->options.clicks.isEmpty() && frames % 30 == 29) { if (const QPointF c = show->options.clicks.takeFirst(); c.x() >= 0) { show->panel.press(c); show->panel.release(); } }
             if (!sound.empty()) { // what sounded during this picture
                 const size_t to = std::min(sound.size(), size_t((t + dt) * 48000));
                 if (to > heardTo) show->ear.test(sound.data() + heardTo, int(to - heardTo), double(heardTo) / 48000);
@@ -1629,6 +1651,7 @@ int shoot(const Options& o)
         QImage img, low;
         if (o.screens.isEmpty()) img = QImage(reinterpret_cast<const uchar*>(got.data.constData()), got.pixelSize.width(), got.pixelSize.height(), QImage::Format_RGBA8888);
         else img = seen(got, show->stage.output(), &low);
+        if (o.shot == "-") say(QStringLiteral("beat %1").arg(show->conductor.look.beatAt, 0, 'f', 4));
         if (o.shot == "-") { // straight out as raw 8-bit RGBA, one picture after another (for a video, without filling the disk)
             for (int y = 0; y < img.height(); ++y) if (std::fwrite(img.constScanLine(y), 4, size_t(img.width()), stdout) != size_t(img.width())) return 6;
             continue;

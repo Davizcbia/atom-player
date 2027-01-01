@@ -34,6 +34,7 @@ public:
     void warm();                              // with every picture while none of the places is seen
     void prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const DomeShot& s, const Output& out, float alpha);
     void draw(QRhiCommandBuffer* cb);
+    QRhiTexture* picture() const { return hdr_.get(); } // the place as it is, before its glow: light itself
     bool waits = false; // pictures for checking
     QString error;
     struct Vertex { float x, y, z, own[4], u, v; };

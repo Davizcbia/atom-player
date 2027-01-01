@@ -32,6 +32,8 @@ qt_add_shaders(AtomPlayer shaders PREFIX "/" GLSL "430" NOMSL PRECOMPILE FILES
     shaders/gb_wave.frag shaders/gb_cloth.vert shaders/gb_cloth.frag shaders/gb_side.vert shaders/gb_side.frag shaders/gb_sky.frag shaders/gb_grain.comp shaders/gb_sum.comp shaders/gb_mix.frag shaders/gb_final.frag
     shaders/dm_gate.comp shaders/dm_vault.comp shaders/dm_giant.comp shaders/dm_bolt.comp shaders/dm_pillar.comp shaders/dm_cocoon.comp shaders/dm_gates.comp shaders/dm_crater.comp shaders/dm_silk.comp shaders/dm_lamps.comp shaders/dm_planets.comp shaders/dm_neon.comp shaders/dm_nave.comp shaders/dm_fire.comp shaders/dm_portal.comp shaders/dm_sum.comp shaders/dm_solid.vert shaders/dm_solid.frag shaders/dm_mix.frag shaders/dm_final.frag
     shaders/em_trail.comp shaders/em_move.comp shaders/em_sum.comp shaders/em_star.comp shaders/em_night.comp shaders/em_air.frag shaders/em_deep.frag shaders/em_deep2.frag)
+file(GLOB THUMBS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS thumbs/*.jpg thumbs/loops/*.jpg) # the side bar's little pictures of the scenes
+qt_add_resources(AtomPlayer thumbs PREFIX "/" FILES ${THUMBS})
 target_include_directories(AtomPlayer PRIVATE ${ORT}/include)
 target_link_libraries(AtomPlayer PRIVATE Qt6::Gui Qt6::GuiPrivate Qt6::Network ${ORT}/lib/onnxruntime.lib mmdevapi ole32 windowsapp dwmapi dxgi d3d11)
 set(ATOM_VERSION ${PROJECT_VERSION}) # stands in project() above

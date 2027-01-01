@@ -133,7 +133,9 @@ Scene Conductor::heavyOne() const
     }
     const int n = int(all.size()), last = been_[(been1_ + 7) % 8];
     if (order_ == Order::Row) {
-        for (Scene s : all) if (int(s) > last) return s;
+        std::sort(all.begin(), all.end(), [](Scene a, Scene b) { return placeOf(a) < placeOf(b); });
+        const int from = last < 0 ? -1 : placeOf(Scene(last));
+        for (Scene s : all) if (placeOf(s) > from) return s;
         return all[0];
     }
     if (order_ == Order::Random) { // any but the last ones
