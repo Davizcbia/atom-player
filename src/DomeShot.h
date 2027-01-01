@@ -13,4 +13,5 @@ struct DomeShot {
     float tone[4][3] = {{1.f, .005f, .006f}, {1.f, .17f, .010f}, {1.f, .66f, .16f}, {1.f, .97f, 1.f}};
     float lamp[8][4] = {}, glow[8][4] = {};
     float haze[3] = {}, bloom = .10f, fade = 1, grains = 1;
+    float beat[4] = {0, 9, 0, 0};    // the beat: how strong just now, how long since it struck, how hard it struck
 };

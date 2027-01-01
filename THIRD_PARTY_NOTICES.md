@@ -11,6 +11,8 @@ Atom Player is MIT-licensed (see LICENSE). The release package also contains:
 
 The 81 album covers in `egg/phoenix/covers` of the release package (shown while the phoenix flies past them; not in this repository) belong to their record labels. They are **not** under the MIT license and may not be reused under it.
 
+The strands of the fifth nebula in the second easter egg (`egg/phoenix/cloud/relief.plu`) were worked out from a drawing of a phoenix signed M7 Creativ. That file is **not** under the MIT license; without it the program runs the same, only that nebula has fewer feathers.
+
 The ground of the earth in the easter egg (`textures/earth8k.jpg`) is NASA imagery, not under copyright (see `textures/SOURCES.txt`).
 
 The Qt libraries are used unmodified and can be replaced by the user with other builds of the same version (they are separate DLL files next to `AtomPlayer.exe`).

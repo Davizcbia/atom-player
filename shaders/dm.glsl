@@ -9,6 +9,7 @@ layout(std140, binding = 0) uniform U {
     vec4 lamp[8];  // soft lights behind everything: x, y (of 1920 x 1080), radius, how flat (1 round)
     vec4 glow[8];  // their colours; w: how soft
     vec4 end;      // haze over all rgb, bloom
+    vec4 beat;     // how strong the beat is just now, seconds since it struck, how hard; how far away the middle of the place is
 } u;
 const float F = 1371.;
 #define FIGURE vec2(.5, .5) // of the song's picture (binding 6): the upper left quarter who is in the doorway, the upper right who is the statue, the lower half the lettering
@@ -70,10 +71,19 @@ void grain(vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides)
     if (any(lessThan(max(q, q0), vec2(-40.))) || any(greaterThan(min(q, q0), u.size.xy + 40.))) return;
     if (hides) { float d = textureLod(deep, clamp(q / u.size.xy, 0., 1.), 0.).x; if (d > 0. && c.w > d + .05) return; }
     float r = R * F * u.more.y / c.w; float most = 9. * u.more.y; if (r > most) { I *= mix(1., (most * most) / (r * r), .6); r = most; } float L = length(q - q0);
-    if (r > 1.75 && L < r * .8) { ball(q, r * 1.15, I * 1.15, c.w); return; }
+    if (r > 3.4 && L < r * .8) { ball(q, r * 1.15, I * 1.15, c.w); return; } // (from 1.75 on all of them were balls: on a large screen that was gravel, not dust)
     float least = .74; if (r < least) { I *= r * r / (least * least); r = least; }
     if (L < r * 1.2) { put(q, r, I, chance); return; }
     int n = clamp(int(L / (r * 1.1)) + 1, 2, 28); I *= pow(float(n), -.62); for (int k = 0; k < n; k++) put(mix(q0, q, (float(k) + chance) / float(n)), r, I, chance);
+}
+// What was one coarse grain is three fine ones, close to where it lay and a few of them further off: most of them faint, now and then a bright point.
+void dust(uint i, bool line, vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides) // line: of a name or a mark; these stay as fine and as sharp as they were drawn
+{
+    // With every beat a wave runs out through the place, from what stands in its middle: it shoves the dust aside and lights it as it goes by. Between the beats all of it is a little darker.
+    vec3 from = p - vec3(0., -.6, -u.beat.w); float far = length(from * vec3(1., 1., .55)) + .01, at = (far - 27. * u.beat.y) / (1.5 + 5. * u.beat.y), wave = u.beat.z * exp(-at * at) * exp(-2.4 * u.beat.y);
+    vec3 shove = from / far * (.30 * wave + .05 * u.beat.x) * smoothstep(.4, 3., far); I *= .80 + .42 * u.beat.x + 1.15 * wave;
+    if (line) { p += shove * .25; p0 += shove * .25; grain(p0, p, R * .80, I * .95, chance, hides); return; } p += shove; p0 += shove; R *= 1. + .22 * wave;
+    for (int n = 0; n < 3; n++) { vec4 g = rnd(i * 3u + uint(n), 131u); vec3 o = (g.xyz - .5) * R * (2.0 + 13. * g.w * g.w * g.w) * vec3(1., 1., .8); float own = fract(g.w * 71.3 + g.x * 9.7); grain(p0 + o, p + o, R * (.44 + .26 * own * own), I * (.46 + 1.7 * own * own * own * own), fract(chance + .618 * float(n)), hides); }
 }
 // The artist's name: letters one unit high round the origin -> along a line from a to b (their feet), as high as h of the 1080 rows there; bow: how far its middle rises
 struct Kind { vec3 p; uint kind; float tone, own; };

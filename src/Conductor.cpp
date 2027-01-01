@@ -356,7 +356,7 @@ void Conductor::dome(double dt, const Features& f)
         m.loud = fast_; m.slow = slow_ * (1 - 0.4f * calm_); m.build = build_; m.dark = dark_; m.dropped = domeDrop_; m.gentle = kind_ == Kind::Soft;
         m.fade = 1 - black_; m.yaw = userYaw_; m.pitch = userPitch_; m.zoom = userZoom_;
         const float p[3][3] = {{cover_[0].x(), cover_[0].y(), cover_[0].z()}, {cover_[1].x(), cover_[1].y(), cover_[1].z()}, {cover_[2].x(), cover_[2].y(), cover_[2].z()}};
-        director_.colours(p);
+        director_.colours(p, colourful_);
         director_.step(m);
     }
     domeDrop_ = false;

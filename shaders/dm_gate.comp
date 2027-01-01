@@ -59,5 +59,5 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.) p0 = p; grain(p0, p, R, c * u.more.w, h.w, false);
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.) p0 = p; dust(i, k.kind == 0u || k.kind == 12u, p0, p, R, c * u.more.w, h.w, false);
 }

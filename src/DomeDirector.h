@@ -16,7 +16,7 @@ public:
         float yaw = 0, pitch = 0, zoom = 1; // by hand
     };
     void enter(int which, bool byDrop);
-    void colours(const float (*palette)[3]); // three of the cover's
+    void colours(const float (*palette)[3], float colourful); // three of the cover's
     void step(const Moment& heard);
     int which() const { return which_; }
     DomeShot shot;
@@ -38,5 +38,6 @@ private:
     double clock_[6] = {};
     float v_[12] = {}, lit_[7] = {}, turn_[7] = {}, aim_[7] = {};
     float tones_[4][3] = {{1.f, .005f, .006f}, {1.f, .17f, .010f}, {1.f, .66f, .16f}, {1.f, .97f, 1.f}};
+    double strokeAge_ = 9; float stroke_ = 0; // the last beat: how long ago, how hard
     float veil_ = 1, push_ = 0, eye_ = 0, tint_[3] = {1, .97f, 1};
 };

@@ -114,8 +114,10 @@ double GoBack::at(const char* name, double t) const
     return (2 * z - 3 * y + 1) * k[i].v + (z - 2 * y + x) * h * k[i].slope + (3 * y - 2 * z) * k[i + 1].v + (z - y) * h * k[i + 1].slope;
 }
 
-void GoBack::camera(double t, float* vp, float* rest) const
+void GoBack::camera(double t, float* vp, float* rest, bool out) const
 {
+    // After a burst: in the hall all of it comes from one point low in the middle, over the stage, and flies up and to both sides (official recording, 72.7 to 74 s), not from the middle of the picture all round.
+    const double low = out ? .93 : at("low", t);
     // We stand `near` from the slab's middle, `lift` above it, and look down by `pitch` (up, if it is below 0: as in the hall). Then the picture is moved
     // until the slab's middle lies at `side`, `low` in it.
     const double d = at("near", t), e = at("lift", t) * kPi / 180, p = at("pitch", t) * kPi / 180, roll = at("roll", t) * kPi / 180, f = .45 * at("zoom", t);
@@ -124,7 +126,7 @@ void GoBack::camera(double t, float* vp, float* rest) const
     double X[3], Y[3];
     for (int i = 0; i < 3; ++i) { X[i] = X0[i] * std::cos(roll) + Y0[i] * std::sin(roll); Y[i] = Y0[i] * std::cos(roll) - X0[i] * std::sin(roll); }
     auto dot = [&](const double* v) { return v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2]; };
-    const double mz = std::max(.1, -dot(Z)), cx = at("side", t) + f * dot(X) / mz, cy = at("low", t) - f * aspect * dot(Y) / mz;
+    const double mz = std::max(.1, -dot(Z)), cx = at("side", t) + f * dot(X) / mz, cy = low - f * aspect * dot(Y) / mz;
     const double n = .05, most = 60, a = most / (most - n), b = -n * most / (most - n), sx = 2 * cx - 1, sy = 1 - 2 * cy;
     auto col = [&](int c, double x, double y, double z, double one) { // the column of the matrix for one of x, y, z, 1 (seen from us)
         vp[c * 4] = float(2 * f * x + sx * z); vp[c * 4 + 1] = float(2 * f * aspect * y + sy * z); vp[c * 4 + 2] = float(a * z + b * one); vp[c * 4 + 3] = float(z);
@@ -193,7 +195,7 @@ bool GoBack::init(QRhi* rhi, QRhiRenderPassDescriptor* finalPass)
     rhi_ = rhi;
     finalPass_ = finalPass;
     if (!rhi->isFeatureSupported(QRhi::Compute)) { error = QStringLiteral("the graphics card has no compute shaders"); return false; }
-    u_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 624)); u_->create();
+    u_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 656)); u_->create();
     finalU_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 48)); finalU_->create();
     index_.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer, quint32(kAround) * kRings * 24)); index_->create();
     using S = QRhiSampler;
@@ -346,13 +348,20 @@ void GoBack::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double 
     if (bySong) t = at("song", t);
     // At every drop all grains fly out of one point again: from the first on, what has to do with that goes by the time since the last (after.*).
     double drop = -1;
-    if (const auto d = track_.find(QStringLiteral("drops")); d != track_.end()) for (const Key& k : d->second) if (k.t <= t) drop = k.t;
+    int burst = -1;
+    if (const auto d = track_.find(QStringLiteral("drops")); d != track_.end()) for (const Key& k : d->second) if (k.t <= t) { drop = k.t; ++burst; }
+    // All of them burst in the one way the show does, equally fast: a fan that flies up from the stage. Only where its plumes lie and how red it is differs a little from one to the next.
+    struct Blast { double chance, side, red; };
+    static constexpr Blast kBlasts[] = {{0, -35, .42}, {1.37, -22, .36}, {2.61, -46, .44}, {3.93, -30, .34}, {5.18, -14, .40}, {3.31, -40, .38}, {7.72, -26, .46}, {9.05, -36, .40}};
+    const Blast& blast = kBlasts[burst < 0 ? 0 : size_t(burst) % std::size(kBlasts)];
     const bool out_ = drop > 0;
     auto sky = [&](const char* name, double s) { return out_ ? at((QByteArray("after.") + name).constData(), s - drop) : at(name, s); };
-    const double open = shutter * std::max(1.0, sky("open", t)), t0 = t - open;
+    // After a burst every line in the sky is a grain's own way: they are followed for longer, and the cloud among them is there for the first blink only (the show's lines are drawn by
+    // grains, ours looked like fog).
+    const double ago = out_ ? t - drop : 0, open = shutter * std::max(1.0, sky("open", t) * (out_ ? 1 + 3.0 * std::exp(-ago / .60) : 1)), t0 = t - open;
     auto since = [&](double s) { return out_ ? std::max(s, drop) : s; }; // everything jumps at a drop: no smear from before it
-    float d[156] = {};
-    camera(t, d, d + 32); camera(t0, d + 16, nullptr);
+    float d[164] = {};
+    camera(t, d, d + 32, out_); camera(t0, d + 16, nullptr, out_);
     float* o = d + 48;
     auto put = [&](double a, double b, double c, double e) { *o++ = float(a); *o++ = float(b); *o++ = float(c); *o++ = float(e); };
     const quint32 many = quint32(double(kGrains) * std::clamp(share_, .05f, 1.f)) / 256 * 256;
@@ -376,13 +385,13 @@ void GoBack::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double 
     put(hy, mouth, at("foot", t), at("spread", t));
     put(out_ ? 0 : at("sink", t), out_ ? 0 : at("sink", t0), fallen[0], at("spin", t));
     // the grains fly out at the drop; as many times brighter as there are fewer to be seen
-    put(sky("fly", t), sky("fly", since(t0)), sky("sky", t) * at("dim", t) * kGrains / double(many), sky("haze", t));
+    put(sky("fly", t), sky("fly", since(t0)), sky("sky", t) * at("dim", t) * (out_ ? (.42 + .58 * std::clamp((t - drop) / .24, 0.0, 1.0)) * (1 + 1.1 * std::exp(-std::pow((t - drop - .42) / .42, 2.0))) : 1) * kGrains / double(many), sky("haze", t));
     put(at("ball", t), at("ballsize", t), at("column", t), at("high", t));
     put(at("key", t), at("round", t), at("behind", t), at("glow", t));
     d[47] = float((at("lidr", t) > .01 ? std::max(hy, double(table[size_t(std::clamp(int(std::sqrt(at("lidr", t) / 1.5) * 511), 0, 511)) * 4 + 1])) : hy) + at("fireup", t));
     put(at("halo", t), out_ ? 1 : at("mist", t), fallen[1], out_ ? 1 : at("rest", t));
     const double way = at("wideway", t) * kPi / 180;
-    put(std::sin(way), std::cos(way), at("skew", t), sky("melt", t));
+    put(std::sin(way), std::cos(way), at("skew", t), sky("melt", t) * (out_ ? .30 : 1));
     put(t, out_ ? 1 : at("few", t), out_ ? 0 : at("hot", t), at("below", t));
     put(at("snow", t), at("snow", t0), at("clear", t), at("reach", t));
     // The drums of the song's first part, 136 a minute: how long ago the last two were, and how much is made of them (every fourth more).
@@ -396,8 +405,10 @@ void GoBack::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double 
     for (int i = 1; i < 512; ++i) if (table[size_t(i) * 4 + 1] > table[size_t(top) * 4 + 1]) top = i;
     const double ring = at("lidr", t), level = high(ring);
     put(ring > .01 ? level : -9, std::clamp(ring / .08, 0.0, 1.0) * at("lid", t), 1.5 * std::pow(top / 511.0, 2), at("foldway", t));
-    put(at("fog", t), at("fogtop", t), at("fogwarm", t), out_ ? at("after.cloud", t - drop) : 0); // w: the clouds just after they fly out
-    static_assert(sizeof d == 624);
+    put(at("fog", t), at("fogtop", t), at("fogwarm", t), out_ ? .7 * at("after.cloud", t - drop) * std::clamp((.17 - ago) / .11, 0.0, 1.0) : 0); // w: the clouds just after they fly out
+    put(out_ ? 1 : 0, blast.chance, 0, 0);
+    put(std::cos(blast.side * kPi / 180), std::sin(blast.side * kPi / 180), blast.red, .88);
+    static_assert(sizeof d == 656);
     u->updateDynamicBuffer(u_.get(), 0, sizeof d, d);
     QRhiTextureSubresourceUploadDescription td(table.data(), quint32(table.size() * 4));
     u->uploadTexture(table_.get(), QRhiTextureUploadDescription({0, 0, td}));

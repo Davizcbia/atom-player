@@ -33,12 +33,12 @@ float closeBy(float t) { return smoothstep(40.5, 42., t) * (1. - smoothstep(51.5
 float archAt(float t) { return smoothstep(40.6, 42.2, t) * (1. - smoothstep(52.0, 53.0, t)) + smoothstep(113.8, 115., t) * (1. - smoothstep(117., 117.7, t)) + smoothstep(120.3, 121., t) * (1. - smoothstep(124.2, 125.2, t)); }
 void wing(Pose P, float side, float x, out vec3 at, out vec3 al, out vec3 up, out vec3 back)
 {
-    float fold = max(0., P.w.y); at = vec3(side * .034, .016, .062); al = vec3(side, 0, 0);
+    float fold = max(0., P.w.y); { float near = 1. - smoothstep(0., .21, x); near *= near; at = vec3(side * (.034 - .013 * near), .016 - .002 * near, .062 + .031 * near); } /* it joins the body at the side of the neck: from the shoulder alone its front edge bent forward first and left a pit between them (2026-12-31) */ al = vec3(side, 0, 0);
     const int N = 7; float ds = x / float(N), arch = archAt(u.a.w); // close by it is one round arch, highest near the shoulders, its ends hanging down
     for (int i = 0; i <= N; i++) {
         float y = i == N ? x : x * (float(i) + .5) / float(N), h = smoothstep(.145, .405, y);
         float lift = (P.b.y + side * P.v.x) * mix(.55, 1.15, smoothstep(.02, .18, y)) * (1. - h) + (P.b.z + side * P.v.y) * h + P.b.w * .45 * smoothstep(.32, .6, y) + arch * (.34 * (1. - smoothstep(.06, .26, y)) - .95 * smoothstep(.22, .58, y));
-        float fo = min(fold, 1.2), sweep = mix(.36, -.04, smoothstep(.04, .30, y)) * (1. - min(fo, 1.)) - .34 * smoothstep(.28, .50, y) - fo * (.42 + .72 * h) + max(0., -P.w.y) * (-.13 + 1.04 * h) + (P.v.z + side * P.s.x) * (1. - h) + (P.v.w + side * P.s.y) * h;
+        float fo = min(fold, 1.2), sweep = mix(.22, -.04, smoothstep(.04, .30, y)) * (1. - min(fo, 1.)) - .34 * smoothstep(.28, .50, y) - fo * (.42 + .72 * h) + max(0., -P.w.y) * (-.13 + 1.04 * h) + (P.v.z + side * P.s.x) * (1. - h) + (P.v.w + side * P.s.y) * h;
         vec2 l = vec2(cos(lift), sin(lift)), g = vec2(cos(sweep), sin(sweep));
         al = vec3(side * l.x * g.x, l.y * g.x, g.y); up = vec3(-side * l.y, l.x, 0);
         if (i < N) at += al * ds;

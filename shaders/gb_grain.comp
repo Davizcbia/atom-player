@@ -29,41 +29,51 @@ void fine(vec2 q, vec3 I, float chance) // a grain no larger than a picture's po
 }
 void put(vec2 q, float R, vec3 I, float chance)
 {
-    int W = int(u.pic.z), H = int(u.pic.w), r = min(int(ceil(R * 1.55)), 36); ivec2 c = ivec2(floor(q)); vec3 k = I * 2048.; float most = max(k.x, max(k.y, k.z));
-    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
-        ivec2 a = c + ivec2(x, y); if (a.x < 0 || a.y < 0 || a.x >= W || a.y >= H) continue;
-        vec2 d = vec2(a) + .5 - q; float g = exp(-dot(d, d) / (R * R)) - .035; if (g * most < .35) continue; uint at = uint(a.y * W + a.x) * 3u; uvec3 v = uvec3(k * g + chance);
-        atomicAdd(sum.n[at], v.x); atomicAdd(sum.n[at + 1u], v.y); atomicAdd(sum.n[at + 2u], v.z);
+    int W = int(u.pic.z), H = int(u.pic.w), r = min(int(ceil(R * 2.15)), 110); float ends = R < 4. ? 3.2 : 4.6, lift = R < 4. ? .60 : .43; /* a small one needs less room for it */ /* as far as its light goes: cut off sooner, a large one showed as a square */ ivec2 c = ivec2(floor(q)); vec3 k = I * 2048.; float most = max(k.x, max(k.y, k.z));
+    for (int y = -r; y <= r; y++) {
+        float dy = float(c.y + y) + .5 - q.y, wide = ends * R * R - dy * dy; if (wide <= 0. || c.y + y < 0 || c.y + y >= H) continue; wide = sqrt(wide); // only the round itself, line by line
+        for (int x = max(int(ceil(q.x - wide - .5)), 0), to = min(int(floor(q.x + wide - .5)), W - 1); x <= to; x++) {
+            float dx = float(x) + .5 - q.x, e = (dx * dx + dy * dy) / (R * R); float g = exp(-e) * (1. - e / ends) * (1. - e / ends) * (1. + lift * e); /* round, and gone without an edge */ if (g * most < .35) continue; uint at = uint((c.y + y) * W + x) * 3u; uvec3 v = uvec3(k * g + chance);
+            atomicAdd(sum.n[at], v.x); atomicAdd(sum.n[at + 1u], v.y); if (v.z > 0u) atomicAdd(sum.n[at + 2u], v.z);
+        }
     }
 }
 void line(vec2 a, vec2 b, float R, vec3 I, float chance) // a bright star's way since the shutter opened, drawn in one go
 {
-    int W = int(u.pic.z), H = int(u.pic.w); vec2 d = b - a; bool up = abs(d.y) > abs(d.x); if (up) { a = a.yx; b = b.yx; d = d.yx; } if (d.x < 0.) { vec2 t = a; a = b; b = t; d = -d; }
+    int W = int(u.pic.z), H = int(u.pic.w); vec2 d = b - a; bool up = abs(d.y) > abs(d.x); if (up) { a = a.yx; b = b.yx; d = d.yx; } bool back = d.x < 0.; if (back) { vec2 t = a; a = b; b = t; d = -d; }
     float r = R * 1.6, L = max(dot(d, d), 1e-4), tilt = d.y / max(d.x, 1e-3), wide = r * sqrt(1. + tilt * tilt); int i0 = int(floor(a.x - r)), i1 = min(int(ceil(b.x + r)), i0 + 260), w = min(int(ceil(wide)), 14); vec3 k = I * 2048.;
     for (int i = i0; i <= i1; i++) { float x = float(i) + .5, y0 = a.y + tilt * (clamp(x, a.x, b.x) - a.x); int m = int(floor(y0));
         for (int j = m - w; j <= m + w; j++) { ivec2 q = up ? ivec2(j, i) : ivec2(i, j); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) continue;
-            vec2 p = vec2(x, float(j) + .5) - a; p -= d * clamp(dot(p, d) / L, 0., 1.); float g = exp(-dot(p, p) / (R * R)) - .075; if (g <= 0.) continue; uvec3 v = uvec3(k * g + chance); uint at = uint(q.y * W + q.x) * 3u;
+            vec2 p = vec2(x, float(j) + .5) - a; p -= d * clamp(dot(p, d) / L, 0., 1.); float g = exp(-dot(p, p) / (R * R)) - .075; if (g <= 0.) continue; if (u.blast.x > .5) { float w1 = clamp((x - a.x) / max(b.x - a.x, 1.), 0., 1.); if (back) w1 = 1. - w1; g *= .10 + 1.75 * w1 * w1; } uvec3 v = uvec3(k * g + chance); uint at = uint(q.y * W + q.x) * 3u;
             atomicAdd(sum.n[at], v.x); atomicAdd(sum.n[at + 1u], v.y); atomicAdd(sum.n[at + 2u], v.z); } }
 }
 void hair(vec2 a, vec2 b, vec3 I, float chance) // the same for a fine grain: two points beside each other for every step along it
 {
-    int W = int(u.pic.z), H = int(u.pic.w); vec2 d = b - a; bool up = abs(d.y) > abs(d.x); if (up) { a = a.yx; b = b.yx; d = d.yx; } if (d.x < 0.) { vec2 t = a; a = b; b = t; d = -d; }
+    int W = int(u.pic.z), H = int(u.pic.w); vec2 d = b - a; bool up = abs(d.y) > abs(d.x); if (up) { a = a.yx; b = b.yx; d = d.yx; } bool back = d.x < 0.; if (back) { vec2 t = a; a = b; b = t; d = -d; }
     int i0 = int(floor(a.x)), i1 = min(int(floor(b.x)), i0 + 260); float tilt = d.y / max(d.x, 1e-3); vec3 k = I * 2048. * 1.35;
-    for (int i = i0; i <= i1; i++) { float y = a.y + tilt * (float(i) + .5 - a.x) - .5; int m = int(floor(y)); float f = y - float(m);
-        for (int j = 0; j < 2; j++) { ivec2 q = up ? ivec2(m + j, i) : ivec2(i, m + j); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) continue; uvec3 v = uvec3(k * (j == 1 ? f : 1. - f) + chance); if (v.x == 0u) continue; uint at = uint(q.y * W + q.x) * 3u;
+    for (int i = i0; i <= i1; i++) { float y = a.y + tilt * (float(i) + .5 - a.x) - .5; int m = int(floor(y)); float f = y - float(m), w1 = 1.; if (u.blast.x > .5) { w1 = clamp((float(i - i0) + .5) / float(max(i1 - i0 + 1, 1)), 0., 1.); if (back) w1 = 1. - w1; w1 = .12 + 1.7 * w1 * w1; }
+        for (int j = 0; j < 2; j++) { ivec2 q = up ? ivec2(m + j, i) : ivec2(i, m + j); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) continue; uvec3 v = uvec3(k * w1 * (j == 1 ? f : 1. - f) + chance); if (v.x == 0u) continue; uint at = uint(q.y * W + q.x) * 3u;
             atomicAdd(sum.n[at], v.x); if (v.y > 0u) atomicAdd(sum.n[at + 1u], v.y); if (v.z > 0u) atomicAdd(sum.n[at + 2u], v.z); } }
 }
 bool onto(vec3 p, mat4 vp, out vec3 q) { vec4 c = vp * vec4(p, 1.); q = vec3((c.x / c.w * .5 + .5) * u.pic.z, (.5 - c.y / c.w * .5) * u.pic.w, c.w); return c.w > .12; }
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.clock.w) return;
-    vec4 h = rnd(i, 3u), g = rnd(i, 77u); vec3 q0 = i < 56u ? vec3(mix(-8.5, 8.5, h.x), mix(.6, 6., h.y), mix(-11., -4.5, h.z)) : mix(LO, HI, h.xyz); /* the first few are the golden knots that shine */ vec4 w = textureLod(web, (q0 + vec3(.64, .23, 1.) * u.calm.z) / SIDE, 0.); float ring = 0.; vec3 home = q0 + w.xyz * .80 + textureLod(web, q0 / 4.1 + .37, 0.).xyz * .16; float dense = clamp(w.w, 0., 1.);
-    { vec3 e = (q0 - vec3(0., .5, -4.9)) / vec3(12.6, 8.6, 8.4); float l = dot(e, e); if (l > 1.) return; } // a round sky, not a box
+    vec4 h = rnd(i, 3u), g = rnd(i, 77u); vec3 q0 = i < 56u ? vec3(mix(-8.5, 8.5, h.x), mix(.6, 6., h.y), mix(-11., -4.5, h.z)) : mix(LO, HI, h.xyz); /* the first few are the golden knots that shine */ { vec3 e = (q0 - vec3(0., .5, -4.9)) / vec3(12.6, 8.6, 8.4); float l = dot(e, e); if (l > 1.) return; } // a round sky, not a box
+    float ring = 0., dense = 0.; vec4 w = vec4(0.); vec3 home = q0; if (u.blast.x < .5) { w = textureLod(web, (q0 + vec3(.64, .23, 1.) * u.calm.z) / SIDE, 0.); home = q0 + w.xyz * .80 + textureLod(web, q0 / 4.1 + .37, 0.).xyz * .16; dense = clamp(w.w, 0., 1.); }
     float room = u.last.z * smoothstep(3.0, 2.4, length(home.xz)) * smoothstep(-5.6, -5., home.y) * smoothstep(2.0, 1.5, home.y) * smoothstep(-2.2, -1.7, home.z); if (room >= 1.) return; // nothing hangs between us and the slab
     if (u.beat.z + u.beat.w > 0. || u.calm.x != 1.) { // the drums before the slab comes: rings that run outward through the dust, from the middle of what we see
         vec3 M = vec3(0., .4, -5.), v = home - M; float R = length(v) + 1e-3, w0 = R - 1.5 - 23. * u.beat.x, w1 = R - 1.5 - 23. * u.beat.y; float a = u.beat.z * smoothstep(0., .085, u.beat.x) * exp(-w0 * w0 / 1.7 - 1.3 * u.beat.x) + u.beat.w * exp(-w1 * w1 / 1.7 - 1.3 * u.beat.y);
         float soft = smoothstep(0., .085, u.beat.x), now = u.beat.z * (exp(-6. * u.beat.x) * soft) + u.beat.w * exp(-6. * u.beat.y); home = M + v * (u.calm.x + .055 * a + .016 * now) + v / R * .09 * a; ring = a + .34 * now; }
-    vec3 S = vec3(0., u.hole.x + .25, 0.); vec3 dir = normalize(home - S); float ray = textureLod(web, dir * .9 + .13, 0.).x + .8 * textureLod(web, dir * 2.7 + .4, 0.).y, fast = exp2(-.20 * ray); /* in jagged rays */ float in1, in0; vec3 p = drawn(S + (home - S) * pow(u.burst.x, fast), h.w, .26 + .95 * g.w, u.sink.x, u.sink.z, in1), b = drawn(S + (home - S) * pow(u.burst.y, fast), h.w, .26 + .95 * g.w, u.sink.y, u.glow.z, in0);
+    vec3 S = vec3(0., u.hole.x + .25, 0.); vec2 side2 = vec2(0.);
+    if (u.blast.x > .5) { // once it has burst the sky is made of rays: the dust gathers by where it was flung, and is drawn out along its way (as in the show; before it lay in a web again)
+        vec3 v = q0 - S; if (v.y < 0. && g.x < .86) v.y = -v.y; /* up and to the sides; hardly anything goes down */ float r = length(v) + 1e-3; vec3 d = v / r;
+        { float n = 4.5, turn = atan(d.y, d.x), flat1 = length(d.xy); turn -= .56 / n * sin(n * (turn - .35 - .16 * sin(u.blast.y * 2.3))); d.xy = flat1 * vec2(cos(turn), sin(turn)); } // most of it in a few great plumes: in the show low at the left, low at the right, and steeply up
+        vec3 at = d * (4.3 + .30 * r) + u.blast.y * vec3(3.1, 1.7, 2.3); w = textureLod(web, at / SIDE, 0.); vec4 w2 = textureLod(web, at * 2.7 / SIDE + .37, 0.); vec3 t = (w.xyz * .95 + w2.xyz * .34) / 4.3; t -= d * dot(t, d); d = normalize(d + t);
+        home = S + d * r + (h.yzx - .5) * .05 * r * .3; dense = clamp(w.w * .72 + w2.w * .34, 0., 1.); side2 = d.xy;
+    }
+    if (u.blast.x > .5) { vec4 c = u.vp * vec4(S + (home - S) * u.burst.x, 1.); if (c.w < -.6 || abs(c.x) > 1.6 * abs(c.w) + 1.2 || abs(c.y) > 1.7 * abs(c.w) + 1.2) return; } /* it will never be near the picture */
+    vec3 dir = normalize(home - S); float ray = textureLod(web, dir * .9 + .13, 0.).x + .8 * textureLod(web, dir * 2.7 + .4, 0.).y, fast = exp2(-.20 * ray); /* in jagged rays */ float in1, in0; vec3 p = drawn(S + (home - S) * pow(u.burst.x, fast), h.w, .26 + .95 * g.w, u.sink.x, u.sink.z, in1), b = drawn(S + (home - S) * pow(u.burst.y, fast), h.w, .26 + .95 * g.w, u.sink.y, u.glow.z, in0);
     if (u.last.x > 0.) { // at the end they come down like snow, one a little after the other
         float w0 = 1.1 * g.x + .10 * max(0., 6. + home.y), top = 2.2 + 1.5 * g.w, T1 = max(u.last.x - w0, 0.), T0 = max(u.last.y - w0, 0.); vec2 way = vec2(sin(1.3 * T1 + 6.3 * h.x), cos(1.1 * T1 + 6.3 * h.z)) * .10 * smoothstep(0., 1.5, T1);
         p += vec3(way.x, -top * (T1 - 1.2 * (1. - exp(-T1 / 1.2))), way.y); b += vec3(way.x, -top * (T0 - 1.2 * (1. - exp(-T0 / 1.2))), way.y);
@@ -76,7 +86,9 @@ void main()
     vec3 q, qb; if (!onto(p, u.vp, q) || !onto(b, u.vp0, qb)) return; if (q.x < -30. || q.y < -30. || q.x > u.pic.z + 30. || q.y > u.pic.w + 30.) return;
     float Z = q.z, px = u.pic.w / 1080.; vec2 s = q.xy - qb.xy; float len = length(s); s *= min(1., 160. * px / max(len, 1e-3)); len = min(len, 160. * px);
     // its colour: cool dust, salmon where it lies thick, a few white and golden stars
-    float thick = smoothstep(.44, .92, dense + .16 * (g.x - .5)); float warm = smoothstep(-.7, .9, sin(q0.x * .42 + .8 + 1.1 * w.y) + .35 * w.z); vec3 col = mix(mix(vec3(.40, .47, .68), vec3(.66, .44, .39), warm), vec3(1., .54 + .06 * warm, .42), thick); float hot = smoothstep(.2, 3., in1) * u.more.z; col = mix(col, vec3(1., .52, .43), min(hot, 1.) * .85);
+    float thick = smoothstep(.44, .92, dense + .16 * (g.x - .5)); float warm = smoothstep(-.7, .9, sin(q0.x * .42 + .8 + 1.1 * w.y) + .35 * w.z); vec3 col = mix(mix(vec3(.40, .47, .68), vec3(.66, .44, .39), warm), vec3(1., .54 + .06 * warm, .42), thick); if (u.blast.x > .5) { // red on one side, blue on the other, and pale where it lies thick
+        float red = smoothstep(-.55, .75, dot(side2, u.hue.xy) * 1.1 + u.hue.z + .55 * w.y + .25 * w.x); vec3 deep1 = mix(vec3(.25, .29, .82), vec3(.95, .20, .13), red), thick1 = mix(vec3(.74, .62, .98), vec3(1., .50, .40), red); col = mix(col, mix(deep1, thick1, smoothstep(.30, .85, dense + .2 * (g.x - .5))) * 1.12, u.hue.w); }
+    float hot = smoothstep(.2, 3., in1) * u.more.z; col = mix(col, mix(vec3(1., .52, .43), vec3(1., .33, .19), smoothstep(63., 68.5, u.clock.x)), min(hot, 1.) * .88);
     float I = .030 * (.35 + 1.3 * g.y * g.y) * (.17 + 3.1 * dense * dense * dense) * 26. / (3. + Z * Z), R = max(.62, .85 * px); 
     float flown = clamp((u.skew.w - .4) / .6, 0., 1.); if (g.z < .008 * (1. - .5 * flown)) { I *= 9. + 26. * g.w * g.w; R = (1.0 + 1.5 * g.w * g.w) * (1. + 1.2 * flown) * max(px, .62); col = mix(vec3(1., .93, .90), vec3(1., .74, .50), step(.72, g.y)); }
     if (lamp) { I = .016 * (.35 + g.w) * 26. / (3. + Z * Z) * 7.; R = (8. + 5. * g.y + 9. * smoothstep(.62, .72, g.x)) * px * mix(1., .6, flown); col = vec3(1., .57, .29); }
@@ -84,7 +96,7 @@ void main()
     else if (Z < 1.4) { float o = min((1.4 / Z - 1.) * 5. * px, 9. * px); I *= R * R / ((R + o) * (R + o)) + .06; R += o; } // close by: out of focus
     I *= 1. + 2.1 * ring;
     I *= gone * u.burst.z * (1. + 1.6 * hot) * mix(u.glow.w, u.glow.y, smoothstep(.3, 2.6, in1)); if (I < .0006) return; I *= max(.62, px) * max(.62, px) / (R * R) * mix(1., min(R * R, 6.), .55); if (lamp) I = .30 * (.45 + g.w) * gone * smoothstep(1.5, 4., Z) * u.burst.z / 9.;
-    if (R < .95) { float keep = min(1., 2.6 * px / max(len, 1e-3)); keep = max(keep, .018); if (fract(h.w * 91.7 + g.w) > keep) return; I /= pow(keep, .85); } // the longer their lines, the fewer are drawn, each brighter
+    if (R < .95) { float keep = min(1., (u.blast.x > .5 ? mix(1.9, 3.4, smoothstep(.25, .50, u.burst.x)) : 2.6) * px / max(len, 1e-3)); keep = max(keep, u.blast.x > .5 ? .026 : .018); if (fract(h.w * 91.7 + g.w) > keep) return; I /= pow(keep, .85); } // the longer their lines, the fewer are drawn, each brighter
     if (lamp) { vec2 m = q.xy / u.pic.zw; if (textureLod(deep, clamp(m, 0., 1.), 0.).r < Z) return; float big = smoothstep(.62, .72, g.x); put(q.xy, R, col * I * (1.1 + .5 * big), g.y); put(q.xy, (1.7 + .16 * R / px) * px, vec3(1., .80, .56) * I * (2.2 + 4. * big), g.y); return; } // a golden knot: a white-gold heart in a wide soft glow
     int n = lamp ? 1 : clamp(int(len / (R < .95 ? 1.15 : 1.75 * R)) + 1, 1, R < .95 ? 140 : 30); I *= mix(1. / float(n), 1. / sqrt(float(n)), .30); float chance = g.y;
     if (R < .95 && n > 12) { vec2 m = q.xy / u.pic.zw; if (textureLod(deep, clamp(m, 0., 1.), 0.).r >= Z) hair(q.xy - s, q.xy, col * I, chance); return; }

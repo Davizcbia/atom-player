@@ -39,7 +39,7 @@ private:
     struct Key { double t, v, slope; };
     double at(const char* name, double t) const;
     struct State { double t, yaw, pull; std::array<float, 16> vp; };
-    void camera(double t, float* vp, float* rest) const; // rest: eye, X, Y, Z (16 numbers)
+    void camera(double t, float* vp, float* rest, bool out = false) const; // out: after a burst // rest: eye, X, Y, Z (16 numbers)
     void shape(double t, float* row) const; void bricks(double t, const float* cloth, float* row) const;              // one row of the table
     bool make();
     std::map<QString, std::vector<Key>> track_;

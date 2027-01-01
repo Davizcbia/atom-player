@@ -7,9 +7,9 @@
 layout(local_size_x = 256) in;
 #define GRAIN
 #include "dm.glsl"
-bool own() { return u.tone[0].z > .35 || u.tone[0].y > .35; }
-vec3 cold() { return own() ? u.tone[0].rgb * .9 + vec3(0, 0, .12) : vec3(.05, .11, 1.05); }
-vec3 dye(int n) { n = n % 6; vec3 w = u.tone[3].rgb; if (own()) return n == 0 ? mix(w, u.tone[0].rgb, .30) : n == 1 ? u.tone[2].rgb : n == 2 ? u.tone[0].rgb * 1.1 : n == 3 ? u.tone[1].rgb : n == 4 ? mix(u.tone[2].rgb, w, .5) : mix(u.tone[0].zxy, w, .25);
+bool own() { return true; } /* always the cover's own colours; what stands behind ":" are the recording's */
+vec3 cold() { return own() ? u.tone[0].rgb * .9 + .02 : vec3(.05, .11, 1.05); }
+vec3 dye(int n) { n = n % 6; vec3 w = u.tone[3].rgb; if (own()) return n == 0 ? mix(w, u.tone[0].rgb, .30) : n == 1 ? u.tone[2].rgb : n == 2 ? u.tone[0].rgb * 1.1 : n == 3 ? u.tone[1].rgb : n == 4 ? mix(u.tone[2].rgb, w, .5) : mix(u.tone[1].rgb, u.tone[2].rgb, .5);
     return n == 0 ? vec3(1., .62, .92) : n == 1 ? vec3(1., .50, .12) : n == 2 ? vec3(1., .035, .16) : n == 3 ? vec3(.62, .10, 1.) : n == 4 ? vec3(1., .86, .62) : vec3(.72, .86, .14); }
 vec3 pale(vec4 h) { return u.tone[3].rgb * (.80 + .25 * h.x); }
 void ballAt(int n, float t, float close, out vec3 c, out float r)
@@ -39,5 +39,5 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 3.) p0 = p; else if (went > (k.kind == 21u ? .05 : .16)) p0 = mix(p, p0, (k.kind == 21u ? .05 : .16) / went); grain(p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind != 11u && k.kind != 12u && u.fx[7].w > .02);
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 3.) p0 = p; else if (went > (k.kind == 21u ? .05 : .16)) p0 = mix(p, p0, (k.kind == 21u ? .05 : .16) / went); dust(i, k.kind == 0u || k.kind == 12u, p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind != 11u && k.kind != 12u && u.fx[7].w > .02);
 }

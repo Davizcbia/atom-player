@@ -20,6 +20,8 @@ layout(std140, binding = 0) uniform U {
     vec4 calm;      // the sky drawn together (1: not), now and before; how far it has drifted; the fold's height in the cloth
     vec4 lid;       // the white-hot surface in the hole: how high, how bright, out to which ring there can be any; which way the fold lies
     vec4 fog;       // the mist round the falling grains: how thick, up to what height, how warm; the clouds of the burst
+    vec4 blast;     // the burst now in the sky: whether there was one yet, its own chance
+    vec4 hue;       // which side of it is red (x, y), how much of it, how deep its colours are
 } u;
 vec4 rnd(uint i, uint s) // four numbers of their own for every grain
 {

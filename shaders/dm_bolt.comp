@@ -27,12 +27,12 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
     if (q == 3u) { // the burst: out of the middle, past us on every side, thick to the left and right
         if (b.z < .003) return false; float s = fract(h.x + b.w * .58 * (.6 + .8 * h.y)); if (b.w * .58 * (.6 + .8 * h.y) < s) return false; float ang = h.z * 6.283; if (h.w < .45) { float w1 = (fract(h.z * 2.) + fract(h.z * 34.7) + fract(h.w * 19.3) - 1.5) * 1.9; ang = (h.z < .5 ? -.12 : 3.26) + w1; } vec4 g = rnd(i, 8u); vec2 dir = vec2(cos(ang), sin(ang)); float off = 1.6 + 10. * sqrt(g.x); vec3 r = vec3(dir * off, mix(-30., 1., s)); r.xy += fold(vec3(r.xy, 3.), .16, .30, vec3(.3)).xy * .8; p = r; float side = pow(abs(dir.x), 6.);
         col = mix(mix(orange, hot, .55 + .45 * g.y), white, mix(.55, .62, red.x)) * (red.z > .35 ? vec3(.86, .94, 1.1) : vec3(1., .86, .74)) * b.z * (.45 + 3.2 * g.z * g.z * g.z) * (.8 + 1.3 * side) * smoothstep(0., .15, s); R = (.62 + .7 * g.w * g.w) * min(-p.z, 16.) / F; return true; }
-    if (q == 4u) { if (c.x < .003) return false; float s = fract(h.x + c.y * .055 * (.5 + h.y)); vec4 g = rnd(i, 8u); p = vec3((g.xy - .5) * vec2(34., 22.) + vec2(0, 2.), mix(-30., 0., s)); vec3 blue = mix(vec3(.04, .30, 1.1), vec3(.25, .65, 1.2), g.z); col = mix(mix(red, orange, g.z), blue, c.z) * c.x * (.3 + 1. * g.w * g.w) * smoothstep(0., .2, s); R = .016 + .016 * h.z * h.z; return true; }
+    if (q == 4u) { if (c.x < .003) return false; float s = fract(h.x + c.y * .055 * (.5 + h.y)); vec4 g = rnd(i, 8u); p = vec3((g.xy - .5) * vec2(34., 22.) + vec2(0, 2.), mix(-30., 0., s)); vec3 blue = mix(u.tone[1].rgb, u.tone[2].rgb, g.z); col = mix(mix(red, orange, g.z), blue, c.z) * c.x * (.3 + 1. * g.w * g.w) * smoothstep(0., .2, s); R = .016 + .016 * h.z * h.z; return true; }
     if (q == 5u) { if (d.x < .003) return false; float s = fract(h.x + t * .02 * (.5 + h.y)); vec3 o = k.p + (h.yzw - .5) * (s - .5) * 3.; o += fold(o, .11, 1.6, vec3(t * .01, 0, 0)); p = vec3(o.xy, o.z - 13.7 / max(c.w, .1)); col = mix(mix(red, hot, h.z), white, a.w) * d.x * (.2 + h.w) * smoothstep(0., .15, s) * smoothstep(1., .85, s); R = .014 + .008 * h.y; return true; }
     return false;
 }
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = dot(p - p0, p - p0); if (k.kind >= 11u ? went > .012 && u.fx[1].z < .01 : went > 9.) p0 = p; grain(p0, p, R, c * u.more.w, h.w, false);
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = dot(p - p0, p - p0); if (k.kind >= 11u ? went > .012 && u.fx[1].z < .01 : went > 9.) p0 = p; dust(i, k.kind == 0u || k.kind == 12u, p0, p, R, c * u.more.w, h.w, false);
 }

@@ -7,7 +7,7 @@
 layout(local_size_x = 256) in;
 #define GRAIN
 #include "dm.glsl"
-bool own() { return u.tone[0].z > .35 || u.tone[0].y > .35; }
+bool own() { return true; } /* always the cover's own colours; what stands behind ":" are the recording's */
 vec3 line1() { return own() ? u.tone[0].rgb : vec3(.045, .10, 1.2); } // Wooli's was blue; covers with a colour of their own give that
 vec3 pale(vec4 h) { return u.tone[3].rgb * (.84 + .22 * h.x) + vec3(-.05, .0, .10) * h.y; }
 bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
@@ -28,5 +28,5 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 1.) p0 = p; else if (went > .08) p0 = mix(p, p0, .08 / went); grain(p0, p, R, max(c, 0.) * u.more.w, h.w, false);
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 1.) p0 = p; else if (went > .08) p0 = mix(p, p0, .08 / went); dust(i, k.kind == 0u, p0, p, R, max(c, 0.) * u.more.w, h.w, false);
 }

@@ -7,8 +7,8 @@ layout(local_size_x = 256) in;
 #define GRAIN
 #include "dm.glsl"
 const float G0 = -2.75, AT = -20.;
-vec3 cold() { return mix(vec3(.17, .115, 1.05), u.tone[0].rgb, smoothstep(.25, .75, u.tone[0].z)); } // the recording is violet with a warm foot; a cover with a colour of its own gives that
-vec3 warm() { return mix(mix(u.tone[0].rgb, u.tone[1].rgb, .75), u.tone[1].rgb, smoothstep(.25, .75, u.tone[0].z)); }
+vec3 cold() { return mix(vec3(.17, .115, 1.05), u.tone[0].rgb, 1.); } // the recording is violet with a warm foot; a cover with a colour of its own gives that
+vec3 warm() { return mix(mix(u.tone[0].rgb, u.tone[1].rgb, .75), u.tone[1].rgb, 1.); }
 vec3 pale(vec4 h) { return mix(cold(), u.tone[3].rgb, .55 + .4 * h.x); }
 float land(vec2 q)
 {
@@ -35,7 +35,7 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
     if (q == 13u) { // the rocks: k.tone: which one, k.p: a direction; one sees their skin, lit from above
         int n = int(k.tone * 15. + .5); vec4 v = rnd(uint(n), 61u), v2 = rnd(uint(n), 62u); float side = (n & 1) == 0 ? -1. : 1.; vec3 mid = n == 0 ? vec3(-3.95, 1.95, AT - .4) : n == 1 ? vec3(7.2, 4.6, AT + .3) : vec3(side * (6. + 13. * v.x), 1.5 + 7. * v.y, AT - 2. - 16. * v.z); float size = n < 2 ? .92 : .30 + .75 * v2.x * v2.x; mid.y += .30 * sin(t * (.3 + .3 * v.w) + v.x * 6.) + 1.6 * a.w * v.w; mid.x += .2 * sin(t * .23 + v.y * 6.);
         vec3 o = k.p; float bulge = 1. + .26 * bump(o * .16 + v.xyz) + .13 * abs(bump(o * .40 + v.zxy)); float an = t * .16 * (v2.y - .5) * 2. + v2.z * 6.; mat2 m = mat2(cos(an), sin(an), -sin(an), cos(an)); vec3 nrm = normalize(o + .5 * (textureLod(fa, o * .40 + v.zxy, 0.).xyz) * .35); o.xz = m * o.xz; nrm.xz = m * nrm.xz; if (o.z < -.15) return false; float lit = max(dot(nrm, normalize(vec3(-side * .55, .75, .35))), 0.);
-        vec3 out1 = normalize(o + (h.xyz - .5)); p = mid + o * bulge * size + out1 * d.y * (.3 + 3.2 * h.w * h.w); vec3 stone = mix(vec3(1., .80, .52), u.tone[3].rgb, .3); col = mix(stone, cold(), .25 + .4 * (1. - lit)) * d.x * (n < 2 ? 1. : .55) * (.05 + 1.15 * lit * lit) * (.15 + .9 * h.y * h.y); R = .013 + .007 * h.z; return true; }
+        vec3 out1 = normalize(o + (h.xyz - .5)); p = mid + o * bulge * size + out1 * d.y * (.3 + 3.2 * h.w * h.w); vec3 stone = mix(u.tone[1].rgb, u.tone[3].rgb, .62); col = mix(stone, cold(), .25 + .4 * (1. - lit)) * d.x * (n < 2 ? 1. : .55) * (.05 + 1.15 * lit * lit) * (.15 + .9 * h.y * h.y); R = .013 + .007 * h.z; return true; }
     if (q == 15u) { // comets
         if (d.z < .003) return false; uint j = uint(k.tone * 4.99); vec4 g = rnd(j, 71u); float turn = d.w * .10 * (.7 + .6 * g.x) + g.y; vec4 v = rnd(j + 77u * uint(floor(turn)), 72u); float head = fract(turn) * 1.6 - .2, side = v.x < .5 ? -1. : 1.; vec3 from = vec3(side * 22., 7. + 5. * v.y, AT - 2. - 12. * v.z), to = vec3(-side * (6. + 14. * v.w), -1. + 3. * v.y, AT - 14. * v.z + 3.); float back = pow(h.x, 1.8) * .30; vec3 at = mix(from, to, head - back), way = normalize(to - from);
         float wide = .16 * smoothstep(.0, .004, back) + 1.5 * back / .30; vec3 off = (h.yzw - .5) * vec3(1, 1, 1) * wide * (h.y < .3 ? .4 : 1.); p = at + off; float hotness = exp(-back * 75.); col = mix(warm(), hot, hotness * .8) * d.z * (.03 + .60 * hotness + .16 * exp(-back * 9.)) * (.2 + .9 * k.own) * smoothstep(-.1, .0, head) * smoothstep(1.35, 1.1, head); R = .018 + .012 * k.own; return true; }
@@ -44,5 +44,5 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.) p0 = p; grain(p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind == 11u && h.y > .10); // the shaft stands behind him, only some of it falls before
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.) p0 = p; dust(i, k.kind == 0u, p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind == 11u && h.y > .10); // the shaft stands behind him, only some of it falls before
 }

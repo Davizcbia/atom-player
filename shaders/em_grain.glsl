@@ -8,12 +8,29 @@ vec4 wayAt4(int j, int side, float s, float v)
     int k = v < kV[1] ? 0 : v < kV[2] ? 1 : 2; float y = (v - kV[k]) / (kV[k + 1] - kV[k]);
     return mix(mix(way.w[cell(j, side, a, k)], way.w[cell(j, side, a, k + 1)], y), mix(way.w[cell(j, side, a + 1, k)], way.w[cell(j, side, a + 1, k + 1)], y), x);
 }
+// How much of a stroke's sheet there is at second t: at its great beats close by the wing throws off all it has at once, a thin sheet that keeps the wing's own shape; far off a little of that at every beat.
+float sheet(float t)
+{
+    float near = smoothstep(8.2, 8.6, t) * smoothstep(9.9, 9.4, t) + smoothstep(50.3, 50.7, t) * smoothstep(52.6, 52.0, t) + smoothstep(63.7, 64.0, t) * smoothstep(65.4, 64.9, t) + smoothstep(116.6, 117.2, t) * smoothstep(120.6, 119.8, t) + smoothstep(132.4, 132.8, t) * smoothstep(134.6, 133.9, t) + smoothstep(230.9, 231.3, t) * smoothstep(233., 232.3, t);
+    float ground = smoothstep(213.6, 214.4, t) * smoothstep(224.5, 223.5, t); return clamp(max(near, .55 * smoothstep(11.5, 13., t)), 0., 1.) * (1. - ground);
+}
+// The strokes themselves: then nothing waits on the feathers.
+bool stroke(float t) { return t > 7.95 && t < 8.95 || t > 50.7 && t < 51.5 || t > 63.95 && t < 64.75 || t > 117. && t < 119.6 || t > 132.65 && t < 133.8 || t > 231.05 && t < 232.1; }
+float fineness = 0.; // of the grain just worked out: 1, dust of a sheet, hardly ever seen by itself
+// Its folds: broad bands of light that wander over it, as light gathers in a crumpled cloth, with fine veins beside them (s along the wing, t: when that part was thrown off, so each stays where it is in the sheet).
+float folds(float s, float t, float side)
+{
+    float strand = smoothstep(7.8, 8.0, t) * smoothstep(10.2, 9.8, t) + smoothstep(230.8, 231.1, t) * smoothstep(234., 233.4, t); // at the first leap and the last stroke they are long strands
+    vec2 q = vec2(s * mix(6.5, 10., strand) + side * 23., t * mix(9., 2.0, strand)); q += (vec2(sm(q * .45 + 3.), sm(q * .45 + 31.)) - .5) * 5.; // the chance hardly leaves its middle: a line where it crosses that, thin or broad by how steep it is there
+    float a = max(0., 1. - abs(sm(q) - .5) * 9.), b = max(0., 1. - abs(sm(q * 2.7 + 9.) - .5) * 11.), wide = smoothstep(.40, .68, sm(q * .6 + 57.));
+    return mix(.26, .06, strand) + 4.4 * a * a * (.35 + wide) + 1.3 * b * b * (.15 + a) + .60 * wide;
+}
 // How much comes off the wing at place s at second t.
 float shed(float s, float t, float side)
 {
     float k = side * 37. + 11., bend = (sm(vec2(s * 2.3 + k, t * .55)) - .5) * 1.5 + (sm(vec2(s * 6.1 + k * 2., t * 1.3)) - .5) * .55;
     float a = 1. - abs(2. * sm(vec2(s * 6.5 + bend * 1.5 + k, t * .28 + 7.)) - 1.), b = 1. - abs(2. * sm(vec2(s * 17. + bend * 3.1 + k * 3., t * .6)) - 1.), c = sm(vec2(s * 41. + bend * 6. + k, t * 1.1)), puff = sm(vec2(s * 3.1 + k * 5., t * 1.4 + 20.));
-    float out1 = e.life.w * .5; return (.13 + 1.9 * pow(a, 4.) + 1.1 * pow(b, 4.) * (.3 + a)) * (.40 + 1.2 * c) * mix(1., .25 + 1.6 * smoothstep(.25, .75, puff), .8) * mix(.16, 1.25, smoothstep(.20, .52, s + .10 * (puff - .5)));
+    float out1 = e.life.w * .5; return (.13 + 1.9 * pow(a, 4.) + 1.1 * pow(b, 4.) * (.3 + a)) * (.40 + 1.2 * c) * mix(1., .25 + 1.6 * smoothstep(.25, .75, puff), .8) * mix(mix(.16, .80, sheet(t)), 1.25, smoothstep(.20, .52, s + .10 * (puff - .5)));
 }
 // How high the fire stands over the ground it fell on, at place x (shares of the picture's width from its middle).
 float hump(float x, float c, float w) { x = (x - c) / w; return exp(-x * x); }
@@ -30,26 +47,28 @@ bool grain(uint i, out vec3 p, out float I, out float hot, out float r)
     // How long a place in the row takes until its next grain never changes (or all of them would jump about while the rows of numbers go over into one another); how long the grain is seen does.
     const float SHORT = 1.0, LONG = 5.0; float L = line ? mix(LONG * .62, LONG, h.x) : mix(SHORT, LONG, h.x * h.x); float lasts = min(L, line ? mix(e.life.y * .62, e.life.y, h.x) : mix(e.life.x, e.life.y, h.x * h.x)); float ph = h.y * L * 7., n = floor((T + 100. + ph) / L), te = n * L - ph - 100.;
     // What a stroke throws off is much more than what a wing sheds as it glides: some of the grains wait for it.
-    { float q = fract(h.x * 7.31 + h.y * 3.17), q2 = fract(h.x * 13.7 + h.y * 29.3); if (te > 5.6 && te < 7.92 && q < .85) te = 7.92 + .90 * q2; else if (te > 48.6 && te < 50.7 && q < .62) te = 50.72 + .62 * q2; else if (te > 61.7 && te < 63.95 && q < .85) te = 63.95 + .62 * q2; else if (te > 130.6 && te < 132.7 && q < .85) te = 132.7 + .95 * q2; else if (te > 229. && te < 231.1 && q < .85) te = 231.1 + .85 * q2; }
+    { float q = fract(h.x * 7.31 + h.y * 3.17), q2 = fract(h.x * 13.7 + h.y * 29.3); if (te > 5.6 && te < 7.92 && q < .85) te = 7.92 + .90 * q2; else if (te > 48.6 && te < 50.7 && q < .62) te = 50.72 + .62 * q2; else if (te > 61.7 && te < 63.95 && q < .85) te = 63.97 + .52 * q2; else if (te > 130.6 && te < 132.7 && q < .85) te = 132.7 + .95 * q2; else if (te > 229. && te < 231.1 && q < .85) te = 231.1 + .85 * q2; }
     float a = T - te; if (a < 0.) return false;
     // Many do not leave at once: they stay on the feather, run out along it, and go from its end. So the wing itself is covered with fire, and what trails behind it comes out of it.
     // (They used to be seen only once they were behind it, as if something lay between.)
-    float stays = pick < e.much.x && fract(h.x * 5.71 + h.w * 11.3) < .55 ? .35 + .95 * fract(h.y * 9.17 + h.z * 3.1) : 0., ran = 1.; bool sits = false;
+    float stays = pick < e.much.x && fract(h.x * 5.71 + h.w * 11.3) < (stroke(te) ? .08 : .55) ? .35 + .95 * fract(h.y * 9.17 + h.z * 3.1) : 0., ran = 1.; bool sits = false;
     if (stays > 0.) { if (a < stays) { sits = true; ran = a / stays; te = T; a = 0.; } else { te += stays; a -= stays; } }
     float x = round(e.when.x * 60.) - te * 60.; int j = int(x); if (j < 0 || j + 2 >= TM) return false; x -= float(j);
     vec4 g = rnd(i, uint(n) + 1u), g2 = rnd(i, uint(n) + 90001u);
     // It glows up, holds, and dies at a time of its own.
     if (te > 7.8 && te < 9.8) lasts = min(lasts, 3.0 + 1.6 * h.x);
     float end = lasts * mix(.55, 1., g2.x), life = (sits ? smoothstep(0., .25, ran) : stays > 0. ? 1. : smoothstep(0., line ? .014 : mix(.032, .16, u.wake.x), a)) * (1. - smoothstep(end * (line ? .45 : .30), end, a)); if (life <= 0.) return false;
-    int side = g.x < .5 ? 0 : 1; float s, v, w = 1.; int kind; bool thread = false;
+    int side = g.x < .5 ? 0 : 1; float s, v, w = 1.; int kind; bool thread = false; float flat_ = 0.;
     if (pick < e.much.x) { // off a feather's face: from its middle on, more from its end; where along the wing: more from the hand
         kind = 0; s = 1. - pow(g.z, .72) * .97; v = mix(mix(min(e.look.z, .34), e.look.z, closeBy(te)), 1.03, mix(pow(g.w, .75), 1. - g.w * g.w, closeBy(te))); /* off all of the feather, not only its end */ if (stays > 0.) v = .25 + .80 * fract(g.w * 7.77 + g2.x); /* it leaves wherever it has got to: all at the very end, they drew a line round the wing */ if (sits) v = mix(max(.02, v - .30 - .25 * g.w), v, ran);
         // It does not come off evenly: in streams that wander over the wing, split and thin out, with next to nothing between them, and in puffs.
-        bool combed = false; w = shed(s, te, float(side)); { float plume = smoothstep(37.5, 39., te) * smoothstep(52.6, 51.8, te) + smoothstep(113., 114.5, te) * smoothstep(126., 125., te) + .8 * smoothstep(230.6, 231.2, te) * smoothstep(234.6, 233.6, te); float cloud = smoothstep(214., 215.2, te) * smoothstep(222., 221., te) + smoothstep(113., 114.5, te) * smoothstep(126., 125., te) + smoothstep(50.4, 50.8, te) * smoothstep(53.4, 52.8, te) + smoothstep(38.6, 39.4, te) * smoothstep(42.6, 41.8, te) + smoothstep(8.6, 9.0, te) * smoothstep(12.8, 11.8, te); w = mix(w, 1.15 * pow(w, 2.1), max(plume * mix(.85, .30, cloud), .85 * u.wake.x)); w = mix(w, .55 + .45 * w, .25 * cloud); w = mix(w, .85 + .25 * w, .80 * smoothstep(218.9, 219.4, te) * smoothstep(221.6, 220.5, te)); } // as it rises again its fire is one full sheet first, the streams come out of it later
+        bool combed = false; w = shed(s, te, float(side)); float cloth = sheet(te); { float plume = smoothstep(37.5, 39., te) * smoothstep(52.6, 51.8, te) + smoothstep(113., 114.5, te) * smoothstep(126., 125., te) + .8 * smoothstep(230.6, 231.2, te) * smoothstep(234.6, 233.6, te); float cloud = smoothstep(214., 215.2, te) * smoothstep(222., 221., te) + smoothstep(113., 114.5, te) * smoothstep(126., 125., te) + smoothstep(50.4, 50.8, te) * smoothstep(53.4, 52.8, te) + smoothstep(38.6, 39.4, te) * smoothstep(42.6, 41.8, te) + smoothstep(8.6, 9.0, te) * smoothstep(12.8, 11.8, te); w = mix(w, 1.15 * pow(w, 2.1), max(plume * mix(.85, .30, cloud), .85 * u.wake.x)); w = mix(w, .55 + .45 * w, .25 * cloud); w = mix(w, .85 + .25 * w, .80 * smoothstep(218.9, 219.4, te) * smoothstep(221.6, 220.5, te)); } // as it rises again its fire is one full sheet first, the streams come out of it later
+        w = mix(w, folds(s, te, float(side)) * (.55 + .45 * w) * (1. + .7 * smoothstep(.90, .985, s + .05 * (sm(vec2(te * 7., 3.)) - .5))), .85 * cloth); // a great stroke's sheet: veined, and brightest where the wing's end drew its edge
         // Some of it goes in strands that wander over the wing, of all widths; the rest is a veil that comes off everywhere, and the air itself draws it into threads farther back.
         // (Nearly half was combed into thirty even strands, each from one feather's end: they stood in a row like the teeth of a comb)
-        if (h11(g.y * 911.7 + 3.) < mix(.52, .14, smoothstep(37.5, 39., te) * smoothstep(54.6, 52.8, te) + .9 * smoothstep(50.3, 50.8, te) * smoothstep(53.4, 52.8, te) + 1.2 * smoothstep(8.6, 9.0, te) * smoothstep(12.8, 11.8, te) + 1.7 * smoothstep(113., 114.5, te) * smoothstep(127., 126., te) + smoothstep(230.6, 231.2, te) * smoothstep(235.6, 234.6, te) + 1.2 * smoothstep(214., 215.2, te) * smoothstep(222., 221., te))) { float F = 37., f0 = s * F, m = floor(f0) + float(side) * 71., c = floor(f0) + .5 + 2.4 * (h11(m + 5.) - .5) + 5.0 * (vn1(te * .43 + m * 3.7) - .5) + 1.7 * (vn1(te * 1.6 + m * 1.9) - .5) + .5 * (vn1(te * 4.7 + m * 2.3) - .5), own = h11(m * 1.7 + 9.); s = clamp((c + (f0 - floor(f0) - .5) * mix(.04, .75, own * own * own)) / F, .02, 1.); w *= (.70 + 2.6 * own * own) * 4.2 * smoothstep(.25, .75, vn1(te * .9 + m * 2.9)); combed = thread = true; v = mix(1.03, .74, g.w); } // as it comes close one sees them one by one: tall flames, with nearly nothing between
-        if (!combed) w *= mix(.34, 1., clamp(closeBy(te) + smoothstep(8.6, 9., te) * smoothstep(12.8, 11.8, te), 0., 1.));
+        if (h11(g.y * 911.7 + 3.) < (1. - .82 * cloth) * mix(.52, .14, smoothstep(37.5, 39., te) * smoothstep(54.6, 52.8, te) + .9 * smoothstep(50.3, 50.8, te) * smoothstep(53.4, 52.8, te) + 1.2 * smoothstep(8.6, 9.0, te) * smoothstep(12.8, 11.8, te) + 1.7 * smoothstep(113., 114.5, te) * smoothstep(127., 126., te) + smoothstep(230.6, 231.2, te) * smoothstep(235.6, 234.6, te) + 1.2 * smoothstep(214., 215.2, te) * smoothstep(222., 221., te))) { float F = 37., f0 = s * F, m = floor(f0) + float(side) * 71., c = floor(f0) + .5 + 2.4 * (h11(m + 5.) - .5) + 5.0 * (vn1(te * .43 + m * 3.7) - .5) + 1.7 * (vn1(te * 1.6 + m * 1.9) - .5) + .5 * (vn1(te * 4.7 + m * 2.3) - .5), own = h11(m * 1.7 + 9.); s = clamp((c + (f0 - floor(f0) - .5) * mix(.04, .75, own * own * own)) / F, .02, 1.); w *= (.70 + 2.6 * own * own) * 4.2 * smoothstep(.25, .75, vn1(te * .9 + m * 2.9)); combed = thread = true; v = mix(1.03, .74, g.w); } // as it comes close one sees them one by one: tall flames, with nearly nothing between
+        if (!combed && fract(g2.z * 5.31 + g.y * 3.3) < .90 * cloth) { flat_ = 1.; v = .955 + .035 * g.w; } /* drawn out of the wing's hind edge: from all over the feathers it would be as thick as they are long, and its bands would blur into one another */
+        if (!combed) w *= mix(.34, 1., clamp(closeBy(te) + smoothstep(8.6, 9., te) * smoothstep(12.8, 11.8, te) + 1.1 * cloth, 0., 1.));
     } else if (pick < e.much.x + e.much.y) { // threads: one from the last feather's tip, others from here and there along the edge; where they start wanders, they are of all widths, and beaded
         kind = 1; float q = floor(g.z * 19.), m = q * 13.7 + float(side) * 57., thin = h11(m + 3.), wide = .005 + .075 * thin * thin * thin;
         if (q < 1.5) { s = .955 + .030 * bell(g2).x; w = .35 + .8 * vn1(te * 1.9 + m); }
@@ -74,7 +93,8 @@ bool grain(uint i, out vec3 p, out float I, out float hot, out float r)
     if (side < 2) p += (at.xyz - mix(way.w[cell(j, side, 0, 0)], way.w[cell(j, side, 0, 1)], .7142857).xyz) * .22 * mix(mix(.35, 3.2, smoothstep(37.5, 38.8, T) * smoothstep(51., 49.8, T) + smoothstep(113.8, 114.8, T) * smoothstep(118., 117.2, T)), 1., u.wake.x) * (1. - exp(-a * 1.6)); // what the wings push away goes on outwards for a while: the curtain grows wider than they are
     // Thrown off with a little of the wing's own way, soon stopped by the air.
     float k = e.air.w, gone = (1. - exp(-k * a)) / k; float wild = kind == 3 ? 2.6 : 1.; float quick = length(vel); vec3 way1 = vel * e.go.x * (kind == 3 ? .5 + 1.1 * g2.w : .75 + .5 * g2.w);
-    float loose1 = kind == 3 ? 1. : kind == 1 || thread ? .30 : 1. + 3. * step(.93, g2.z); p += (way1 + b3 * (e.go.y + .020 * quick) * loose1 + (kind == 3 ? b3 * (e.more.x + .10 * quick) : vec3(0))) * gone; p.y += e.go.z * a * a * .5 * (.6 + .8 * g2.y);
+    float loose1 = kind == 3 ? 1. : kind == 1 || thread ? .30 : mix(1. + 3. * step(.93, g2.z), mix(.14, .75, step(.72, g2.z) * smoothstep(.86, .97, s)), flat_); // a sheet is thin: only what comes loose from it scatters
+    p += (way1 + b3 * (e.go.y + .020 * quick) * loose1 + (kind == 3 ? b3 * (e.more.x + .10 * quick) : vec3(0))) * gone; p.y += e.go.z * a * a * .5 * (.6 + .8 * g2.y);
     // The air carries it: in broad eddies first, then in finer ones. What was close together stays together for a while, then is drawn out and folded.
     vec3 round1 = vec3(u.centre.xy / max(u.centre.z, .01), u.c.x / max(u.centre.z, .01)); // where the bird is now
     const int STEPS = 4; float t0 = 0.; vec3 where = p; 
@@ -148,7 +168,7 @@ bool grain(uint i, out vec3 p, out float I, out float hot, out float r)
             landed = mix(landed, mix(.46, .10, smoothstep(219.1, 220.8, T)) * (.30 + 1.15 * g2.z * g2.z) * (.16 + 1.75 * smoothstep(.22, .95, fold1)), contact); }
         { float k5 = p.z / u.c.x, h5 = p.y / k5 + .266; landed *= mix(1., 1. - smoothstep(.10, .19, h5), smoothstep(.26, .36, abs(p.x / k5)) * smoothstep(218.15, 218.5, T)); } // no pillar of it at the edge of the picture
     }
-    float lot = h.z, big = 1. + e.life.w * pow(h.w, 18.) * 2.6; if (kind == 3) big = 1.5 + 1.6 * h.z * h.z;
+    fineness = flat_; if (flat_ > 0. && !sits) w *= smoothstep(.02, .15, a); /* not while it still lies on the edge it comes from: that drew a line round the wing */ float lot = h.z, big = 1. + e.life.w * pow(h.w, 18.) * 2.6; if (kind == 3) big = 1.5 + 1.6 * h.z * h.z;
     if (kind == 3 && T > 126.8 && T < 131.) { // large sparks between us and it
         float near = smoothstep(126.8, 127.4, T) * smoothstep(131., 130.2, T); if (fract(h.w * 37.7) > mix(1., .03, smoothstep(0., .12, near))) return false; big *= mix(1., 3.5 + 8. * pow(fract(h.w * 91.3), 3.), near); w *= mix(1., 2.5, near); }
     r = e.life.z * (.75 + .5 * lot) * big; float flick = 1. + e.look.w * (sin(T * (7. + 13. * h.w) + lot * 60.)) * (kind == 3 || big > 1.3 ? 1. : .35);

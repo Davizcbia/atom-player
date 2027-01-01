@@ -641,7 +641,7 @@ struct Show {
         tellRounds();
         lateDress_.reset();
         stage.dome.take(c.dress ? *c.dress : Dome::dress(c.picture, {}, 0, false, QStringLiteral("Atom Player")));
-        conductor.setPalette(c.palette);
+        conductor.setPalette(c.palette, c.colourful);
         conductor.setSigns(c.signs.list);
         conductor.setSubject(c.centre, c.layered ? c.reach : QVector3D(0, 1, -1), c.aspect);
         conductor.newSong(int(c.logos.size()), kindOfGenre(genre), c.layered);

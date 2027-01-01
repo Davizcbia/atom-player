@@ -117,7 +117,7 @@ enum class Order { Music, Random, Row }; // which place comes next: by the kind 
 class Conductor {
 public:
     void step(double dt, const Features& f);
-    void setPalette(const QVector3D* c) { for (int k = 0; k < 3; ++k) cover_[k] = c[k]; }
+    void setPalette(const QVector3D* c, float colourful = 1) { for (int k = 0; k < 3; ++k) cover_[k] = c[k]; colourful_ = colourful; }
     void force(int scene) { forced_ = scene; age_ = 0; if (scene >= 0) enter(Scene(scene)); } // -1: on its own again
     void allow(int scene, bool on) { off_[scene] = !on; } // whether it may come by itself; with force() it is shown all the same
     void setOrder(Order o, quint32 salt) { order_ = o; salt_ = salt; }
@@ -310,7 +310,7 @@ private:
     float spring_ = 28, damping_ = 4;
     float userYaw_ = 0, userPitch_ = 0, userZoom_ = 1;
     double sinceUser_ = 99;
-    QVector3D cover_[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+    QVector3D cover_[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}; float colourful_ = 1;
     float scale_ = 1;
 };
 

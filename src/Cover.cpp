@@ -631,6 +631,8 @@ CoverData buildCover(const QImage& image, Depth* depth, int count, quint32 seed,
         }
     }
     findPalette(rgb, N, out.palette);
+    { std::vector<float> c; for (int i = 0; i < N; i += 7) { float lo = 9, hi = 0; for (int k = 0; k < 3; ++k) { const float v = std::sqrt(rgb[size_t(i) * 3 + size_t(k)]); lo = std::min(lo, v); hi = std::max(hi, v); } c.push_back(hi - lo); }
+      if (!c.empty()) { const size_t at = c.size() * 9 / 10; std::nth_element(c.begin(), c.begin() + std::ptrdiff_t(at), c.end()); out.colourful = std::clamp((c[at] - .05f) / .22f, 0.f, 1.f); } } // the tenth of it that has the most
 
     // Of what lies behind only the shapes are kept (letters, lightning, outlines): what stands out from
     // the colour around it. The even ground itself becomes the black of the room.

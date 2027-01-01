@@ -62,6 +62,23 @@ void DomeDirector::step(const Moment& heard)
     // Who or what each place is about, how far away: the camera goes a little to and fro and keeps looking at it. (It once only went aside: everything stood left of the middle for the first half minute.)
     static const float kAim[DomeShot::Many][2] = {{0, 14}, {.13f, 13.7f}, {0, 36}, {0, 13.3f}, {0, 13.7f}, {0, 21}, {0, 36}, {0, 40}, {0, 20}, {0, 17}, {0, 40}, {0, 16.5f}, {0, 22}, {0, 40}, {0, 16}, {0, 27}};
     shot.eye[0] *= .5f; shot.aim[0] = kAim[which_][0]; shot.aim[1] = kAim[which_][1];
+    // The beat goes through all of a place, not only through its lamps (the recordings at 60 pictures a second: up within a twentieth of a second, there for a tenth, gone after another two; what hangs in
+    // the air lights up with it, and between two beats it is dark): a wave through the dust (dm.glsl, dust), the light in the air, and the camera is thrown forward a little.
+    strokeAge_ += dt;
+    if (m.dropped) { strokeAge_ = 0; stroke_ = 1.9f; }
+    else if (struck_) { const float hard = (.45f + .65f * m.hit) * (.30f + .75f * full_) * (m.gentle ? .35f : 1.f) * (bar_ ? 1.15f : 1.f) * (1 - .6f * build_); if (hard > .8f * stroke_ * float(std::exp(-4 * strokeAge_))) { strokeAge_ = 0; stroke_ = hard; } }
+    const double up1 = m.gentle ? .14 : .035, stay1 = m.gentle ? .12 : .07, down1 = m.gentle ? .55 : .17, on = strokeAge_ < up1 ? strokeAge_ / up1 : std::exp(-std::max(0.0, strokeAge_ - up1 - stay1) / down1);
+    const float now1 = float(stroke_ * on * (1 - hush_)), air = 1 + (m.gentle ? .10f : .30f) * full_ * (2.1f * std::min(now1, 1.3f) - 1);
+    shot.beat[0] = now1; shot.beat[1] = float(strokeAge_); shot.beat[2] = stroke_ * (1 - hush_);
+    // the light in the air: a red or a yellow one is many times as bright to the eye as the blue it was measured in
+    const float lum = .25f * tones_[0][0] + .65f * tones_[0][1] + .10f * tones_[0][2], dim = std::pow(std::min(1.f, .13f / std::max(lum, .02f)), .48f);
+    for (int k = 0; k < 8; ++k) for (int c = 0; c < 3; ++c) shot.glow[k][c] *= air * dim;
+    for (int c = 0; c < 3; ++c) shot.haze[c] *= air * dim;
+    shot.eye[2] -= kAim[which_][1] * .016f * now1;
+    // Between two beats of a loud part the hall is nearly dark: measured in ten places of the recordings, on the beat it is five to seven times as bright; ours was not twice. With no
+    // drums for a while the light stays; a quiet song only breathes.
+    const double struck = std::min(1.0, double(now1) / .62), stays = soft(.62, 1.25, strokeAge_), deep = (m.gentle ? .16 : .66) * full_ * (1 - .5 * build_);
+    shot.fade *= float(1 - deep * (1 - std::max(struck, stays)));
 }
 
 void DomeDirector::run(const Moment& m)
@@ -279,7 +296,7 @@ void DomeDirector::crater(const Moment& m)
     set(s.fx[1], (.30 + .45 * full_ + .55 * beat * (.3 + .7 * full_) + .4 * v_[2]) * on * in, v_[1], clock_[4], v_[7] * std::exp(-clock_[4] / 16) * (.25 + .75 * full_) * on);
     set(s.fx[2], (.03 + .30 * beat * full_ + .45 * beat * v_[2]) * on * in * (1 - .5 * build_), (.02 + .06 * full_ + .85 * v_[2]) * on * in * (1 - .8 * build_), v_[1] * .9, clock_[1]);
     set(s.fx[3], (.65 + .45 * beat) * on * in, v_[4] * .9 + v_[6] * .6, (.15 + .55 * full_ + .7 * v_[2]) * on, clock_[3]); set(s.fx[4], (.35 + .5 * full_) * on * in, clock_[1], v_[6] * v_[6] * .5, clock_[5]);
-    const bool own = R[2] > .5f; const float cold[3] = {own ? R[0] : .17f, own ? R[1] : .115f, own ? R[2] : 1.05f}; set(s.lamp[0], 960, 380, 150, 3.4); for (int c = 0; c < 3; ++c) s.glow[0][c] = float(.085 * s.fx[0][0] * cold[c]); s.glow[0][3] = 1.3f;
+    constexpr bool own = true; const float cold[3] = {own ? R[0] : .17f, own ? R[1] : .115f, own ? R[2] : 1.05f}; set(s.lamp[0], 960, 380, 150, 3.4); for (int c = 0; c < 3; ++c) s.glow[0][c] = float(.085 * s.fx[0][0] * cold[c]); s.glow[0][3] = 1.3f;
     set(s.lamp[1], 960, 800, 420, .30); for (int c = 0; c < 3; ++c) s.glow[1][c] = float(.10 * s.fx[1][0] * (.6 * O[c] + .4 * (own ? O[c] : R[c]))); s.glow[1][3] = 1.4f; set(s.lamp[2], 960, 660, 1200, .7); for (int c = 0; c < 3; ++c) s.glow[2][c] = float(.022 * s.fx[1][0] * ((1 - .7 * v_[1]) * cold[c] + .8 * v_[1] * O[c])); s.glow[2][3] = 1.6f;
     const double want = big_ ? 1.6 - 3.2 * soft(0, 26, clock_[2]) : 2.2 - 4.6 * soft(0, 45, age_); eye_ = age_ < .05 ? float(want) : to(eye_, want, dt, 1.4); push_ = to(push_, 0, dt, .16); if (struck_) push_ += .06f * m.hit;
     s.eye[2] = eye_ - push_; s.eye[0] = float(1.3 * std::sin(age_ * .09)); s.eye[1] = float(.35 + .35 * std::sin(age_ * .12)); s.bloom = .09f;
@@ -320,7 +337,7 @@ void DomeDirector::lamps(const Moment& m)
     set(s.fx[3], (.50 + .7 * full_) * on * in, v_[2] * on * (.65 + .5 * f[5]), (.45 + .7 * full_) * on * in, clock_[0]); set(s.fx[4], v_[6] * v_[6] * .5, clock_[4], clock_[4] > 0 ? 1.1 * std::exp(-clock_[4] / 34) * on : 0, v_[4]);
     // They swing: hardly when it is quiet, wide and crossing each other after the drop (what the stage lamps had); before the drop they come to rest, turned to the middle.
     v_[8] = to(v_[8], (.05 + .16 * full_ + .24 * v_[2]) * (1 - .9 * soft(.2, .7, build_)), dt, 1.2); v_[9] = to(v_[9], .34 * soft(.2, .9, build_) * (big_ ? 0 : 1), dt, .8); clock_[3] += dt * (.35 + .75 * full_ + .5 * v_[2]) * (m.gentle ? .5 : 1); set(s.fx[5], clock_[1], v_[8], std::fmod(clock_[3], 6.2831853 * 100), -v_[9]);
-    const bool own = R[2] > .5f; const float cold[3] = {own ? R[0] : .05f, own ? R[1] : .13f, own ? R[2] : 1.1f}, warm[3] = {own ? O[0] : 1.f, own ? O[1] : .09f, own ? O[2] : .008f}; double sum = 0; for (double l : L) sum += l / 5;
+    constexpr bool own = true; const float cold[3] = {own ? R[0] : .05f, own ? R[1] : .13f, own ? R[2] : 1.1f}, warm[3] = {own ? O[0] : 1.f, own ? O[1] : .09f, own ? O[2] : .008f}; double sum = 0; for (double l : L) sum += l / 5;
     set(s.lamp[0], 960, 520, 620, 1.0); set(s.lamp[1], 960, 815, 260, .9); for (int c = 0; c < 3; ++c) { s.glow[0][c] = float(.055 * sum * (cold[c] + (warm[c] - cold[c]) * v_[1])); s.glow[1][c] = float(.075 * orb * warm[c]); s.haze[c] = float(.0025 * sum * cold[c]); } s.glow[0][3] = 1.6f; s.glow[1][3] = 1.3f;
     const double want = big_ ? -3.4 - 2.5 * soft(0, 28, clock_[2]) : 3.0 - 5.5 * soft(0, 45, age_); eye_ = age_ < .05 ? float(want) : to(eye_, want, dt, 1.5); push_ = to(push_, 0, dt, .16); if (struck_) push_ += .07f * m.hit;
     s.eye[2] = eye_ - push_; s.eye[0] = float(1.0 * std::sin(age_ * .10)); s.eye[1] = float(.3 * std::sin(age_ * .13)); s.bloom = .11f;
@@ -340,7 +357,7 @@ void DomeDirector::planets(const Moment& m)
     set(s.fx[1], v_[6] * 1.6, (.40 + .45 * full_) * on * in, (.10 + .8 * f[4] * full_) * on, clock_[0]); set(s.fx[2], (.45 + .6 * f[3] * each) * on * in, (.35 + .4 * full_) * on * in, v_[1], clock_[1]);
     set(s.fx[3], (.30 + .5 * full_) * on * in, v_[2], v_[7] * (.75 + .3 * f[3]) * on, 0); set(s.fx[4], v_[6] * v_[6] * .5, 0, 0, 0);
     const double go = clock_[2] * .16; set(s.fx[7], v_[8] * (4.6 - 1.15 * std::min(go, 4.0)) , -.35 + .5 * std::sin(go * 1.3), -13.5 + 2.2 * soft(1, 14, clock_[2]), 2.7 * v_[7]);
-    const bool own = R[2] > .35f || R[1] > .35f; const float cold[3] = {own ? R[0] : .05f, own ? R[1] : .10f, own ? R[2] : 1.0f}; const double neb = (.050 + .045 * full_ + .035 * f[4] * full_) * on * in; const double q = clock_[0] * .06;
+    constexpr bool own = true; const float cold[3] = {own ? R[0] : .05f, own ? R[1] : .10f, own ? R[2] : 1.0f}; const double neb = (.050 + .045 * full_ + .035 * f[4] * full_) * on * in; const double q = clock_[0] * .06;
     set(s.lamp[0], 960 + 330 * std::sin(q), 470 + 120 * std::cos(q * 1.3), 620, .75); set(s.lamp[1], 960 - 420 * std::cos(q * .8), 640 + 130 * std::sin(q), 560, .8); set(s.lamp[2], 960, 760, 1200, .55); for (int k = 0; k < 3; ++k) for (int c = 0; c < 3; ++c) s.glow[k][c] = float(neb * cold[c] * (k == 2 ? .7 : 1.) + (c == 1 ? 0 : .022 * v_[1] * (.5 + .7 * f[3]) * (c ? .55 : 1.0))); for (int k = 0; k < 3; ++k) s.glow[k][3] = 1.6f;
     const double want = big_ ? -.8 - 1.6 * soft(0, 24, clock_[2]) : 1.2 * std::sin(age_ * .07); eye_ = age_ < .05 ? float(want) : to(eye_, want, dt, 1.4); push_ = to(push_, 0, dt, .16); if (struck_) push_ += .08f * m.hit;
     s.eye[2] = eye_ - push_; s.eye[0] = float(.8 * std::sin(age_ * .11)); s.eye[1] = float(.4 * std::sin(age_ * .14)); s.bloom = .11f;
@@ -362,7 +379,7 @@ void DomeDirector::neon(const Moment& m)
     set(s.fx[0], (.26 + .24 * full_ + .55 * beat * full_ + .10 * bar) * on * in, run, clock_[4] < 2 && run > -8 ? v_[7] * (.30 + .85 * full_) * on : 0, .9 * v_[6] + .10 * v_[2] * beat);
     set(s.fx[1], (.50 + .55 * full_ + .30 * beat * full_) * on * in * (1 - .5 * build_), clock_[1], v_[3], v_[2] * .6); set(s.fx[2], (.45 + .35 * bar + .30 * v_[2] + .4 * build_) * (1 - .9 * hush_) * in, (.55 + .55 * beat * (.3 + .7 * full_)) * on * soft(1, 3, age_), (.45 + .6 * full_) * on * in, v_[1]);
     set(s.fx[3], (.35 + .5 * full_) * on * in, clock_[3], clock_[3], .25 + .5 * full_ + 1.2 * build_); set(s.fx[4], v_[6] * v_[6] * .6, v_[4], 0, 0); set(s.fx[6], clock_[0], 0, 0, 0);
-    const bool own = R[2] > .35f || R[1] > .35f; const double w = v_[1]; float line[3], lamp[3]; for (int c = 0; c < 3; ++c) { static const float l0[3] = {.05f, .20f, 1.15f}, l1[3] = {1.05f, .05f, .85f}, g0[3] = {.14f, 1.f, .16f}, g1[3] = {.30f, .12f, 1.15f}; line[c] = own ? float(R[c] * (1 - w) + O[c] * w) : float(l0[c] * (1 - w) + l1[c] * w); lamp[c] = own ? O[c] : float(g0[c] * (1 - w) + g1[c] * w); }
+    constexpr bool own = true; const double w = v_[1]; float line[3], lamp[3]; for (int c = 0; c < 3; ++c) { static const float l0[3] = {.05f, .20f, 1.15f}, l1[3] = {1.05f, .05f, .85f}, g0[3] = {.14f, 1.f, .16f}, g1[3] = {.30f, .12f, 1.15f}; line[c] = own ? float(R[c] * (1 - w) + O[c] * w) : float(l0[c] * (1 - w) + l1[c] * w); lamp[c] = own ? O[c] : float(g0[c] * (1 - w) + g1[c] * w); }
     set(s.lamp[0], 960, 230, 420, 1.2); set(s.lamp[1], 960, 640, 1000, .7); set(s.lamp[2], 960, 930, 420, .3); for (int c = 0; c < 3; ++c) { s.glow[0][c] = float(.045 * s.fx[2][0] * lamp[c]); s.glow[1][c] = float(.022 * (s.fx[0][0] + .5 * s.fx[0][2] * std::exp(-clock_[4] * 5)) * line[c]); s.glow[2][c] = float(.035 * s.fx[2][0] * lamp[c]); } s.glow[0][3] = s.glow[2][3] = 1.4f; s.glow[1][3] = 1.6f;
     push_ = to(push_, 0, dt, .16); if (struck_) push_ += .05f * m.hit; s.eye[2] = -push_; s.eye[0] = float(1.5 * std::sin(age_ * .13)); s.eye[1] = float(.4 * std::sin(age_ * .17)); s.bloom = .12f;
 }
@@ -382,7 +399,7 @@ void DomeDirector::nave(const Moment& m)
     set(s.fx[0], (.24 + .26 * full_ + .50 * beat * full_ + .25 * v_[2]) * on, run, clock_[4] < 2 && run > -6 ? v_[7] * (.30 + .90 * full_) * on : 0, v_[3]);
     set(s.fx[1], (.50 + .30 * full_ + .55 * two * (.3 + .7 * full_) + .8 * gone) * on, drawn, v_[4], (.10 + .16 * full_ + .55 * bar * full_) * on); set(s.fx[2], (.40 + .55 * two * full_) * on * soft(2, 4, age_), (.30 + .45 * full_) * on, clock_[1], v_[6] * v_[6] * .5);
     set(s.fx[3], clock_[3], (.35 + .6 * full_) * on, (.55 + .40 * two * full_ + .3 * gone) * on * soft(1, 3, age_), v_[2] * bar * .6);
-    const bool own = R[2] > .35f || R[1] > .35f; const float line[3] = {own ? R[0] : .045f, own ? R[1] : .10f, own ? R[2] : 1.2f}; const float* red = own ? s.tone[1] : s.tone[0]; const double wash = (.5 + .5 * bar) * full_ * on;
+    constexpr bool own = true; const float line[3] = {own ? R[0] : .045f, own ? R[1] : .10f, own ? R[2] : 1.2f}; const float* red = own ? s.tone[1] : s.tone[0]; const double wash = (.5 + .5 * bar) * full_ * on;
     set(s.lamp[0], 960, 770, 300, 1.0); set(s.lamp[1], 960, 600, 900, .8); set(s.lamp[2], 40, 640, 300, 1.7); set(s.lamp[3], 1880, 640, 300, 1.7); for (int c = 0; c < 3; ++c) { s.glow[0][c] = float(.085 * s.fx[1][0] * line[c]); s.glow[1][c] = float(.020 * (s.fx[0][0] + v_[3] * .6) * line[c]); s.glow[2][c] = float(.10 * wash * red[c] * (1 + v_[4] * .8)); s.glow[3][c] = float(.10 * wash * red[c] * (1 - v_[4] * .8)); } for (int k = 0; k < 4; ++k) s.glow[k][3] = k < 2 ? 1.5f : 1.3f;
     const double want = big_ ? -1.6 - 2.6 * soft(0, 24, clock_[2]) : 2.4 - 5.2 * soft(0, 45, age_); eye_ = age_ < .05 ? float(want) : to(eye_, want, dt, 1.5); push_ = to(push_, 0, dt, .16); if (struck_) push_ += .06f * m.hit;
     s.eye[2] = eye_ - push_; s.eye[0] = float(1.2 * std::sin(age_ * .10)); s.eye[1] = float(.4 * std::sin(age_ * .13)); s.bloom = .12f;
@@ -400,7 +417,7 @@ void DomeDirector::fire(const Moment& m)
     const double high = (.30 + .32 * full_ + .38 * beat * (.25 + .75 * full_) + .15 * bar * full_ + .45 * v_[2] + 1.0 * v_[6]) * (1 - .82 * low) * (1 - .9 * hush_) * in; v_[1] = to(v_[1], high, dt, high > v_[1] ? .07 : .30);
     clock_[0] += dt * (1.6 + .9 * full_ + 1.4 * v_[2] + 2.5 * v_[6] + .6 * beat); clock_[1] += dt * (1 + full_ + 2 * low);
     set(s.fx[0], v_[1], (.60 + .40 * full_ + .30 * beat * full_) * (.25 + .75 * std::min(1.0, v_[1] * 2.2)) * (1 - .92 * hush_) * in, clock_[0], v_[6] * v_[6] * .8); set(s.fx[1], (.35 + .5 * full_ + .7 * low + .5 * v_[2]) * (1 - .6 * hush_) * in, (.45 + .35 * full_ + .55 * low + .25 * beat) * (1 - .5 * hush_) * in, (.35 + .55 * full_) * std::min(1.0, v_[1] * 2.0) * on, 1 + .8 * full_ + .8 * v_[2]); set(s.fx[2], (.45 + .5 * v_[2] + .3 * beat) * std::min(1.0, v_[1] * 1.5), clock_[1], 0, 0);
-    const bool own = R[2] > .35f || R[1] > .35f; const float hot[3] = {own ? R[0] : 1.f, own ? R[1] : .15f, own ? R[2] : .012f}; const double heat = s.fx[0][1] * (.4 + .8 * v_[1]); set(s.lamp[0], 960, 640, 640, .75); set(s.lamp[1], 960, 420, 1200, .8); for (int c = 0; c < 3; ++c) { s.glow[0][c] = float(.060 * heat * hot[c]); s.glow[1][c] = float(.008 * heat * hot[c]); } s.glow[0][3] = 1.4f; s.glow[1][3] = 1.5f;
+    constexpr bool own = true; const float hot[3] = {own ? R[0] : 1.f, own ? R[1] : .15f, own ? R[2] : .012f}; const double heat = s.fx[0][1] * (.4 + .8 * v_[1]); set(s.lamp[0], 960, 640, 640, .75); set(s.lamp[1], 960, 420, 1200, .8); for (int c = 0; c < 3; ++c) { s.glow[0][c] = float(.060 * heat * hot[c]); s.glow[1][c] = float(.008 * heat * hot[c]); } s.glow[0][3] = 1.4f; s.glow[1][3] = 1.5f;
     const double want = big_ ? 1.6 - 2.4 * soft(0, 26, clock_[2]) : 2.0 - 3.4 * soft(0, 40, age_); eye_ = age_ < .05 ? float(want) : to(eye_, want, dt, 1.4); push_ = to(push_, 0, dt, .16); if (struck_) push_ += .06f * m.hit;
     s.eye[2] = eye_ - push_; s.eye[0] = float(.9 * std::sin(age_ * .10)); s.eye[1] = float(.25 * std::sin(age_ * .13)); s.bloom = .12f;
 }
@@ -421,19 +438,28 @@ void DomeDirector::portal(const Moment& m)
     set(s.fx[0], L[0], L[1], L[2], L[3]); set(s.fx[1], L[4], L[5], beat * full_, v_[1] * .75 + .35 * v_[3]); set(s.fx[2], (.20 + .45 * bar * full_ + .30 * full_) * on * open, (.70 + .35 * beat * full_ + .7 * build_ + .4 * v_[2]) * (1 - .85 * hush_) * std::min(1.0, age_ / 1.2), v_[3], .35 + .4 * build_);
     s.fx[1][2] = float(L[6]); set(s.fx[3], (.25 + .65 * full_ + .35 * beat * full_ + .3 * v_[2]) * on * open * (1 - .75 * build_ * (big_ ? 0 : 1)), (.25 + .45 * full_) * on * open, (.60 + .35 * beat * full_) * on * open * (1 - .8 * std::min(1.f, v_[3] * 1.2f)), clock_[3]); set(s.fx[4], v_[6] * v_[6] * .5, clock_[1], .10 * full_ + .55 * v_[6], 0);
     set(s.fx[5], std::fmod(turn_[0], 6.2831853f), std::fmod(turn_[1], 6.2831853f), std::fmod(turn_[2], 6.2831853f), std::fmod(turn_[3], 6.2831853f)); set(s.fx[7], std::fmod(turn_[4], 6.2831853f), std::fmod(turn_[5], 6.2831853f), std::fmod(turn_[6], 6.2831853f), 0);
-    const bool own = R[2] > .35f || R[1] > .35f; const float cold[3] = {own ? R[0] : .07f, own ? R[1] : .12f, own ? R[2] : 1.12f}, warm[3] = {own ? O[0] : 1.1f, own ? O[1] : .38f, own ? O[2] : .07f}; double sum = 0; for (double l : L) sum += l / 7;
+    constexpr bool own = true; const float cold[3] = {own ? R[0] : .07f, own ? R[1] : .12f, own ? R[2] : 1.12f}, warm[3] = {own ? O[0] : 1.1f, own ? O[1] : .38f, own ? O[2] : .07f}; double sum = 0; for (double l : L) sum += l / 7;
     set(s.lamp[0], 960, 610, 300, 1.0); set(s.lamp[1], 960, 600, 1050, .75); for (int c = 0; c < 3; ++c) { s.glow[0][c] = float(.050 * s.fx[2][1] * (.5 + .5 * warm[c]) + .11 * v_[3] * warm[c]); s.glow[1][c] = float((.040 * s.fx[3][0] + .055 * sum) * cold[c] + .030 * v_[3] * warm[c]); } s.glow[0][3] = 1.3f; s.glow[1][3] = 1.6f;
     const double want = big_ ? -2.5 - 4.5 * soft(0, 26, clock_[2]) : 3.5 - 6.5 * soft(0, 45, age_); eye_ = age_ < .05 ? 6.f : to(eye_, want, dt, 1.6); push_ = to(push_, 0, dt, .16); if (struck_) push_ += .08f * m.hit;
     s.eye[2] = eye_ - push_; s.eye[0] = float(1.0 * std::sin(age_ * .11)); s.eye[1] = float(.4 * std::sin(age_ * .14)); s.bloom = .11f;
 }
 
-// The same places were shown in red to Ray Volpe's music and in violet and blue to Dab The Sky's: they take the cover's strongest colour. Red covers, and those without colour, stay as the recordings are.
-void DomeDirector::colours(const float (*palette)[3])
+// The same places were shown in red to one artist's music and in violet, blue or green to another's: here they always take the cover's own colours, whatever it is (red or none was left as the recordings
+// were, and many covers so looked alike). A grey cover gives silver, a pale one pale light; even the white light has a breath of the cover in it.
+void DomeDirector::colours(const float (*palette)[3], float colourful)
 {
     const DomeShot plain; memcpy(tones_, plain.tone, sizeof tones_);
-    float h[3] = {}, s[3] = {}; for (int k = 0; k < 3; ++k) { const float *c = palette[k], hi = std::max({c[0], c[1], c[2]}), lo = std::min({c[0], c[1], c[2]}), d = hi - lo; s[k] = hi > 1e-4f ? d / hi : 0; if (d > 1e-5f) h[k] = hi == c[0] ? std::fmod((c[1] - c[2]) / d + 6, 6.f) : hi == c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4; }
-    const int k = s[0] >= .42f ? 0 : s[1] >= .42f ? 1 : -1; if (k < 0 || h[k] < 1.05f || h[k] > 5.72f) return;
+    float h[3] = {}, s[3] = {}, l[3] = {}; for (int k = 0; k < 3; ++k) { const float *c = palette[k], hi = std::max({c[0], c[1], c[2]}), lo = std::min({c[0], c[1], c[2]}), d = hi - lo; l[k] = hi; s[k] = hi > 1e-4f ? d / hi : 0; if (d > 1e-5f) h[k] = hi == c[0] ? std::fmod((c[1] - c[2]) / d + 6, 6.f) : hi == c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4; }
+    auto apart = [](float a, float b) { const float d = std::fmod(std::abs(a - b), 6.f); return std::min(d, 6 - d); };
+    int k = 0; for (int m = 1; m < 3; ++m) if (s[k] < .30f && s[m] > s[k] + .12f) k = m; // the first is the one most of it has; a grey one gives way to a colour
+    // A pure red, green or yellow looks like a traffic light: a little to the side of it, and never quite pure, they look like light.
+    auto kind = [](float x) { x = std::fmod(x + 6, 6.f); auto near = [&](float c, float w) { const float d = std::remainder(x - c, 6.f) / w; return std::exp(-d * d); }; return x + .16f * near(0, .35f) - .22f * near(1, .35f) + .42f * near(2, .5f) - .10f * near(4, .3f); };
+    for (float& x : h) x = std::fmod(kind(x) + 6, 6.f);
+    const float at = h[k], full = std::min(std::clamp((s[k] - .08f) / .42f, 0.f, 1.f), colourful); int other = -1; for (int m = 0; m < 3; ++m) if (m != k && s[m] > .25f && apart(h[m], at) > .45f && (other < 0 || s[m] * l[m] > s[other] * l[other])) other = m;
     auto hue = [](float x, float pale, float* o) { x = std::fmod(x + 6, 6.f); const float r = std::clamp(std::abs(x - 3) - 1, 0.f, 1.f), g = std::clamp(2 - std::abs(x - 2), 0.f, 1.f), b = std::clamp(2 - std::abs(x - 4), 0.f, 1.f); const float v[3] = {r * r, g * g, b * b}; for (int i = 0; i < 3; ++i) o[i] = v[i] + (1 - v[i]) * pale; };
-    // second and hot: towards the neighbour that is lighter, as orange and yellow are beside red
-    const float at = h[k], step = at > 3.f && at <= 5.72f ? (at > 4.4f ? .75f : -.75f) : at > 2 ? .6f : -.55f; hue(at, .006f, tones_[0]); hue(at + step, .03f, tones_[1]); hue(at + step * 1.5f, .42f, tones_[2]); if (at > 3.6f && at < 4.4f) for (int i = 0; i < 2; ++i) tones_[0][i] += i ? .05f : .02f; // blue alone is too dark to see
+    // second: the cover's own second colour, else the neighbour that is lighter, as orange is beside red; hot: lighter still
+    const float step = at < .5f || at > 5.72f ? .50f : at < 1.6f ? -.42f : at < 3.f ? .6f : at > 4.4f ? .75f : -.75f, two = other >= 0 ? h[other] : at + step, grey = .86f * (1 - full) * (1 - full);
+    hue(at, .022f + grey, tones_[0]); hue(two, .03f + grey, tones_[1]); hue(other >= 0 ? two : at + step * 1.5f, .42f + .4f * grey, tones_[2]);
+    for (int t = 0; t < 3; ++t) if (tones_[t][2] > .9f && tones_[t][0] < .35f && tones_[t][1] < .30f) { tones_[t][0] += .02f; tones_[t][1] += .06f; } // blue alone is too dark to see
+    float tint[3]; hue(at, .45f, tint); for (int c = 0; c < 3; ++c) tones_[3][c] = plain.tone[3][c] * (1 - .46f * full) + tint[c] * .46f * full;
 }

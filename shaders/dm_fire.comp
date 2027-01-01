@@ -7,7 +7,7 @@ layout(local_size_x = 256) in;
 #define GRAIN
 #include "dm.glsl"
 const float G0 = -4.2;
-bool own() { return u.tone[0].z > .35 || u.tone[0].y > .35; }
+bool own() { return true; } /* always the cover's own colours; what stands behind ":" are the recording's */
 vec3 burn(float T) // how hot: 0 out, 1 white
 {
     vec3 r = own() ? u.tone[0].rgb * .9 : vec3(1., .035, .004), o = own() ? mix(u.tone[0].rgb, u.tone[1].rgb, .6) * 1.1 : vec3(1.1, .24, .012), y = own() ? u.tone[2].rgb * 1.2 : vec3(1.2, .70, .16), wh = vec3(1.25, 1.12, .92);
@@ -33,5 +33,5 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 1.5) p0 = p; else { float most = k.kind == 13u ? .09 : .20; if (went > most) p0 = mix(p, p0, most / went); } grain(p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind != 0u);
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 1.5) p0 = p; else { float most = k.kind == 13u ? .09 : .20; if (went > most) p0 = mix(p, p0, most / went); } dust(i, k.kind == 0u, p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind != 0u);
 }

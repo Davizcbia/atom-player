@@ -19,7 +19,7 @@ void main()
     float all = a.a + .7 * b.a, D = m * .85 + all * .95, L = 1. - exp(-D * .62), core = 1. - exp(-max(0., D - 1.5) * .30);
     float grit = clamp((g.r + .25 * a.r) / (1.25 * a.r + .02), .45, 1.6); L *= mix(1., grit, .30); L = clamp(L * mix(1., clamp((b.r + .8 * b.a) / (c.r + .8 * c.a + .02), .45, 1.7), .55 * smoothstep(.25, .8, L)), 0., 1.); core *= clamp((b.r + .8 * b.a) / (c.r + .8 * c.a + .02), .3, 1.8); // its folds, brighter and darker, stay seen where it lies thick
    
-    vec3 deep1 = mix(vec3(1., .30, .125), vec3(1., .41, .165), warm), haze = .66 * L * mix(mix(vec3(1., .32, .27), deep1, smoothstep(.08, .40, L)), vec3(1., .415, .145), smoothstep(.62, 1., L)) + core * vec3(.22, .215, .105) * mix(.45, 1., smoothstep(.6, 1.6, h));
+    vec3 deep1 = mix(vec3(1., .30, .125), vec3(1., .41, .165), warm), haze = .66 * L * mix(mix(vec3(1., .32, .27), deep1, smoothstep(.08, .40, L)), vec3(1., .415, .145), smoothstep(.62, 1., L)) + core * vec3(.46, .40, .23) * mix(.45, 1., smoothstep(.6, 1.6, h));
     // The sparks in it: a pale heart; one still sees them where it is thickest.
     float S = g.a / (1. + .30 * g.a + .30 * all); vec3 point = S * mix(vec3(1., .49, .25), vec3(1., .58, .30), smoothstep(.6, 1.6, h));
     // One colour from the first second to the last, as the camera with the truest exposure shows it (Nov1y-Ks0io, 60 moments: 202 121 142 in the middle, 223 160 174 where it is brightest).

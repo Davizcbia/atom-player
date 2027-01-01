@@ -74,23 +74,23 @@ private:
     std::vector<std::future<Sculpt>> coming_; // one after another; each is given to the graphics card when it is ready
     std::vector<std::array<float, 6>> block_; // the sculptures' corners
     // A sculpture as it was measured (tools/phoenixfit/scan.py): the relief and thickness of it, and a coarse grid of how far two lamps reach.
-    struct Relief { std::array<float, 28> tall{}; int which = 0, w = 0, h = 0, gw = 0, gh = 0; float f[17] = {}, lo = 0, hi = 0; float when = 0; std::vector<uint16_t> at; std::vector<uint8_t> lamps; };
+    struct Relief { int which = 0, w = 0, h = 0, gw = 0, gh = 0; float f[17] = {}, lo = 0, hi = 0; float when = 0; std::vector<uint16_t> at; std::vector<uint8_t> lamps, hold; };
     struct Scan {
-        std::array<float, 28> tall{}; // how high it stands at the places kNear names
-         int which = 0, h = 1; float aspect = 1, lo = 0, hi = 0, f[17] = {}; Own<QRhiTexture> pic, lamps; Own<QRhiBuffer> u; Own<QRhiShaderResourceBindings> srb; float on = 0, when = 0; };
+        int which = 0, h = 1; float aspect = 1, lo = 0, hi = 0, f[17] = {}; Own<QRhiTexture> pic, lamps; Own<QRhiBuffer> u; Own<QRhiShaderResourceBindings> srb; float on = 0, when = 0; };
     static std::vector<Relief> readScans(const QString& folder);
     std::future<std::vector<Relief>> reading_;
     std::vector<Relief> read_; // read, and not yet given to the graphics card: one in a picture
     std::vector<Scan> scans_;
     // A nebula as a real cloud: a block of cells worked out beforehand (tools/nebula/cloud), each with how far the skin is, how much of either light gets there, how frayed it is.
-    struct Block { int which = 0, n[3] = {}; float lo[3] = {}, hi[3] = {}, look[4] = {}; std::vector<uchar> at; };
-    struct Volume { std::array<float, 28> tall{}; int which = 0, high = 0; float when = 0, aspect = 1, cell = 0, lo[3] = {}, hi[3] = {}, look[4] = {}, on = 0; Own<QRhiTexture> pic; Own<QRhiBuffer> u; Own<QRhiShaderResourceBindings> srb; };
-    struct Blocks { std::vector<Block> all; std::vector<uchar> puffs; };
+    struct Block { int which = 0, n[3] = {}, dw = 0, dh = 0; float lo[3] = {}, hi[3] = {}, look[4] = {}; std::vector<uchar> at; std::vector<uint16_t> deep; }; // deep: how far away each of its places really stands (tools/nebula/cloud/deep.py)
+    struct Volume { int which = 0, high = 0; double until = 0; float when = 0, aspect = 1, cell = 0, lo[3] = {}, hi[3] = {}, look[4] = {}, all[6] = {}, on = 0; void stood(double* c, double* grow) const; Own<QRhiTexture> pic, deep; Own<QRhiBuffer> u; Own<QRhiShaderResourceBindings> srb; };
+    struct Blocks { std::vector<Block> all; std::vector<uchar> puffs, billows, plumes; int pw = 0, ph = 0; }; // plumes: the strands of the fifth one (tools/nebula/cloud/plumes.py)
     static Blocks readBlocks(const QString& folder);
     std::future<Blocks> blocksComing_;
     Blocks blocks_;
     std::vector<Volume> volumes_;
-    Own<QRhiTexture> puffs_;
+    Own<QRhiTexture> puffs_, billows_, plumes_;
+    Own<QRhiSampler> tiled_;
     // One that turns while we fly past: measured at several seconds, with the way every place takes from each to the next (tools/phoenixfit/looks.py).
     struct Look { double t = 0; float box[4] = {}, to[6] = {1, 0, 0, 0, 1, 0}; int w = 0, h = 0; std::vector<uint16_t> at, way; };
     struct Turn { int which = 0; float when[3] = {}; std::vector<std::array<double, 6>> before; std::vector<Look> look; };

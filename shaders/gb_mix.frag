@@ -56,10 +56,10 @@ void main()
         const int N = 12; float far = min(length(u.eye.xyz - S) + 8. * size, 9.), near = max(.25, length(u.eye.xyz - S) - 9. * size), dt = (far - near) / float(N); vec3 sum = vec3(0.);
         if (dt > 0.) for (int i = 0; i < N; i++) {
             vec3 v = u.eye.xyz + d * (near + dt * (float(i) + .35 + .3 * j)) - S; float R = length(v), h = R / size, l = log(h + .4); vec3 e = v / max(R, 1e-4); e += .13 * textureLod(air, e * .71 + vec3(.2, .06 * l, .6), 0.).yzx; /* torn, not round */
-            float n = textureLod(air, e * .34 + vec3(.13, .4, .23 * l + u.calm.z * .11), 0.).x, m = textureLod(air, e * .93 + vec3(.7, .2 + .36 * l, .31), 0.).y, s = textureLod(air, e * 2.7 + vec3(.13 * l, .5, .17), 0.).z, fine = flash > 0. ? textureLod(air, e * 7.3 + .4, 0.).x : 0.;
-            float F = flash * smoothstep(.36, .12, u.burst.x - .10 * e.y + .07 * n); // it goes out below first
-            float a = .60 * n + .40 * m + .34 * s, k = mix(smoothstep(-.02, 1.25, a) * mix(.30, 1., smoothstep(1.05, .25, e.x + .45 * e.y + .45 * n)), 1., F) * (1. - smoothstep(mix(4.2, 4.9, flash), mix(8.0, 5.5, flash), h + 1.1 * m + 1.0 * s + .8 * flash * fine)) * smoothstep(.25, .9, near + dt * (float(i) + j));
-            float cool = smoothstep(.25, -.75, e.x + .45 * n - .2 * e.y); vec3 own = mix(vec3(1., .22, .13), vec3(.40, .38, .70), cool * .85); sum += mix(own * .95, mix(vec3(2.2, 1.75, 1.65), vec3(1.7, 1.7, 1.8), F), max(F, smoothstep(.45, .85, k))) * k * k * dt;
+            e += u.blast.y * vec3(.31, .17, .23); float n = textureLod(air, e * .34 + vec3(.13, .4, .23 * l + u.calm.z * .11), 0.).x, m = textureLod(air, e * .93 + vec3(.7, .2 + .36 * l, .31), 0.).y, s = textureLod(air, e * 2.7 + vec3(.13 * l, .5, .17), 0.).z, fine = flash > 0. ? textureLod(air, e * 7.3 + .4, 0.).x : 0.;
+            float F = flash * smoothstep(.36, .12, u.burst.x - .10 * v.y / max(R, 1e-4) + .07 * n); // it goes out below first
+            float a = .60 * n + .40 * m + .34 * s, k = mix(smoothstep(-.02, 1.25, a) * mix(.30, 1., smoothstep(1.05, .25, dot(v / max(R, 1e-4), vec3(1., .45, 0.)) + .45 * n)), 1., F) * (1. - smoothstep(mix(4.2, 4.9, flash), mix(8.0, 5.5, flash), h + 1.1 * m + 1.0 * s + .8 * flash * fine)) * smoothstep(.25, .9, near + dt * (float(i) + j));
+            float cool = smoothstep(.35, -.75, dot(v.xy / max(R, 1e-4), u.hue.xy) + u.hue.z + .45 * n); vec3 own = mix(vec3(1., .22, .13), vec3(.40, .38, .70), cool * .85); sum += mix(own * .95, mix(mix(vec3(2.2, 1.75, 1.65), own * 1.5 + .22, smoothstep(.28, .62, u.burst.x)), vec3(1.7, 1.7, 1.8), F), max(F, smoothstep(.45, .85, k))) * k * k * dt; /* white only at first, then red and blue as the dust */
         }
         sum *= u.fog.w; float most = max(sum.r, max(sum.g, sum.b)); c += sum * (1.5 * (1. - exp(-most / 1.5)) / max(most, 1e-4)); // bright, but never a flat glaring white
     }

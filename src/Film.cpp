@@ -46,6 +46,25 @@ double keyC(const Table& K, double t, int c)
     return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * h * m0 + (-2 * u3 + 3 * u2) * b + (u3 - u2) * h * m1;
 }
 double key(const Table& K, double t) { return keyC(K, t, 0); }
+// The same way without its shaking: rows read off a recording one by one lie a little beside the true way, now on this side and now on that, and what follows them sways (2026-12-31: the first drop's halo, by
+// one or two degrees at every beat from 0:45 to 0:55). Each second becomes the mean of those about it, wide(t) seconds to either side; where it is 0 nothing changes.
+Table steady(const Table& K, double from, double to, double (*wide)(double))
+{
+    Table o;
+    for (const auto& r : K) if (r[0] < from) o.push_back(r);
+    const int n = int(std::ceil((to - from) / .12)), C = int(K[0].size()) - 1;
+    for (int i = 0; i <= n; ++i) {
+        const double t = from + (to - from) * i / n, w = std::max(1e-3, wide(t));
+        std::vector<double> row(size_t(C) + 1, 0.0); double all = 0;
+        for (int k = -12; k <= 12; ++k) { const double x = k / 5.0, g = std::exp(-.5 * x * x); all += g; for (int c = 0; c < C; ++c) row[size_t(c) + 1] += g * keyC(K, t + x * w, c); }
+        for (double& v : row) v /= all;
+        row[0] = t; o.push_back(row);
+    }
+    for (const auto& r : K) if (r[0] > to) o.push_back(r);
+    return o;
+}
+// The planet before the camera in the first drop (one row of it, at 0:53.6 as we go in, stood a little beside the way).
+const Table& ballWay() { static const Table way = steady(kBall, 42.0, 82.4, [](double t) { return .45 * sstep(42.0, 43.5, t) * (1 - sstep(81.0, 82.4, t)); }); return way; }
 
 QShader shader(const char* name)
 {
@@ -402,7 +421,7 @@ void Film::roundBall(double* ball, double t)
     // where the ball c through the lens f has its upper edge, and half its width kDown below that
     const auto wide = [](double f, double at, double w, double y) { const double k = (y * std::sin(at) + f * std::cos(at)) / std::cos(w); return std::sqrt(std::max(k * k - y * y - f * f, 0.0)); };
     const auto look = [&](const double* c, double f, double& x, double& top, double& half) { const double d = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]), w = std::asin(std::min(1 / d, 1.0)), at = std::atan2(c[1], c[2]); x = c[0] / c[2] * f; top = std::tan(at - w) * f; half = wide(f, at, w, top + kDown); };
-    const double tb = std::min(t, 38.5), c0[3] = {keyC(kBall, tb, 0), keyC(kBall, tb, 1), keyC(kBall, tb, 2)}, c1[3] = {keyC(kBall, 39.0, 0), keyC(kBall, 39.0, 1), keyC(kBall, 39.0, 2)};
+    const double tb = std::min(t, 38.5), c0[3] = {keyC(ballWay(), tb, 0), keyC(ballWay(), tb, 1), keyC(ballWay(), tb, 2)}, c1[3] = {keyC(ballWay(), 39.0, 0), keyC(ballWay(), 39.0, 1), keyC(ballWay(), 39.0, 2)};
     double x, top, half, x1, top1, half1;
     { // before: a circle as wide as the ball is through the lens it was measured with
         const double d = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]), w = std::asin(std::min(1 / d, 1.0)), at = std::atan2(c0[1], c0[2]), s = std::sin(w), c = std::cos(at), r = F0 * s / std::sqrt(std::max(c * c - s * s, 1e-6)) * lerp(1, 0.925, sstep(29.0, 38.5, t));
@@ -428,7 +447,7 @@ void Film::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double t,
     const bool black = t >= 138.13 && t < 138.97;
     // The planet before the camera. With the light tube its lens is wider (0.40 picture widths long): only with that one do the planet's edge and
     // the light's arcs both come out as filmed. It changes in the flash that lights the tube.
-    double F = 0.55 - 0.15 * sstep(38.82, 39.0, t) * (1 - sstep(101, 107.5, t)), ball[4] = {keyC(kBall, t, 0), keyC(kBall, t, 1), keyC(kBall, t, 2), F};
+    double F = 0.55 - 0.15 * sstep(38.82, 39.0, t) * (1 - sstep(101, 107.5, t)), ball[4] = {keyC(ballWay(), t, 0), keyC(ballWay(), t, 1), keyC(ballWay(), t, 2), F};
     if (t < 39.0) roundBall(ball, t); // (before the drop: round, not drawn out by the wide lens)
     auto K = [&](const Table& tab) { return key(tab, t); };
 
@@ -576,8 +595,10 @@ double gently(double x, double lo, double hi, double k)
 // and turns about in it. The rings' places before the camera, in planet radii: middle, facing, size (its logarithm).
 void Film::arcs(double t, const double* ball, double (*mid)[3], double (*face)[3], double* size)
 {
+    // (through the wall, at 0:52.2 to 0:53.4, it really goes that fast)
+    static const Table lie = steady(kLie, 43.4, 57.0, [](double s) { return .62 * sstep(43.4, 45.0, s) * (1 - sstep(51.0, 52.2, s)) + .16 * sstep(51.4, 52.2, s) * (1 - sstep(53.2, 54.0, s)) + .60 * sstep(53.4, 54.6, s) * (1 - sstep(55.6, 57.0, s)); });
     double q[18];
-    for (int k = 0; k < 18; ++k) q[k] = keyC(kLie, t, k);
+    for (int k = 0; k < 18; ++k) q[k] = keyC(lie, t, k);
     const double yaw = q[0] * kD2R, pitch = q[1] * kD2R, a[3] = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
     const double ul = std::hypot(a[0], a[2]), u[3] = {-a[2] / ul, 0, a[0] / ul}, v[3] = {a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]};
     int w = 0;
@@ -633,11 +654,13 @@ void Film::tube(QRhiResourceUpdateBatch* u, double t, double k, double W, double
     for (int i = 0; i < kRings; ++i) o = put4(o, size[i], own(keyC(kRise, t, i)), keyC(kRise, t, i), 0);
     // How the rings lie on it (film_hoop.glsl: laid), followed one by one in the recording (tools/eggfit/arcs2.py): how far they lean to one side; their near half stands up until the camera goes in.
     static const Table kLean = {{41, 0}, {43.8, .05}, {46.5, .18}, {47.4, .20}, {48.3, .08}, {49.2, -.27}, {50.1, -.33}, {51.0, -.36}, {51.9, -.45}, {54.0, 0}};
-    o = put4(o, keyC(kWaist, t, 0), keyC(kLean, t, 0), 1 - sstep(51.6, 53.0, t), 0); // where it is narrowest
+    static const Table leans = steady(kLean, 42.0, 53.6, [](double s) { return .60 * sstep(42.0, 44.0, s) * (1 - sstep(51.8, 53.6, s)); });
+    o = put4(o, keyC(kWaist, t, 0), keyC(leans, t, 0), 1 - sstep(51.6, 53.0, t), 0); // where it is narrowest
     // where all its rings run together, beside the narrow part: right, left (parts of the picture's width from its upper left corner)
     static const Table kMeet = {{39.6, .681, .203, .484, .124}, {40.8, .695, .217, .495, .140}, {42.0, .718, .234, .514, .152}, {43.2, .752, .230, .543, .124}, {43.8, .768, .220, .570, .088}, {44.7, .789, .216, .612, .078}, {45.6, .816, .207, .659, .052}, {46.5, .846, .196, .694, .022},
         {47.4, .872, .180, .735, .0}, {48.3, .900, .190, .785, .003}, {49.2, .930, .203, .845, .014}, {50.1, .966, .205, .876, .006}, {51.0, 1.0, .214, .945, .014}};
-    put4(o, keyC(kMeet, t, 0) - .5, keyC(kMeet, t, 1) - .28125, keyC(kMeet, t, 2) - .5, keyC(kMeet, t, 3) - .28125);
+    static const Table meets = steady(kMeet, 40.2, 50.9, [](double s) { return .55 * sstep(40.2, 42.0, s) * (1 - sstep(49.6, 50.9, s)); });
+    put4(o, keyC(meets, t, 0) - .5, keyC(meets, t, 1) - .28125, keyC(meets, t, 2) - .5, keyC(meets, t, 3) - .28125);
     u->updateDynamicBuffer(tubeU_.get(), 0, sizeof d, d);
 }
 

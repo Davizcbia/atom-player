@@ -11,7 +11,7 @@
 namespace {
 constexpr float F = 1371.f;
 constexpr int kField = 64;
-constexpr int kNumbers = 32 + 4 + 4 + 64 + 16 + 32 + 32 + 4; // dm.glsl, U
+constexpr int kNumbers = 32 + 4 + 4 + 64 + 16 + 32 + 32 + 4 + 4; // dm.glsl, U
 QShader shader(const char* name)
 {
     QFile f(QStringLiteral(":/shaders/%1.qsb").arg(QLatin1String(name)));
@@ -207,7 +207,7 @@ void Dome::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const Dom
     put(pic_.width(), pic_.height(), all, open / 60); put(std::fmod(s.t, 7200.0), pic_.height() / 1080.0 * std::min(1.f, aspect / 1.45f) /* a narrow window is further away: its grains are smaller too */, worn_[0], s.grains);
     memcpy(o, s.fx, sizeof s.fx); o += 32; for (int k = 0; k < 32; ++k) { const float now = (&s.fx[0][0])[k], was = (&fxWas_[0][0])[k]; *o++ = same ? now + (was - now) * open : now; }
     for (int k = 0; k < 4; ++k) put(s.tone[k][0], s.tone[k][1], s.tone[k][2], k == 0 ? double(s.which) : k == 1 ? worn_[3] : k == 2 ? worn_[1] : worn_[2]);
-    memcpy(o, s.lamp, sizeof s.lamp); o += 32; memcpy(o, s.glow, sizeof s.glow); o += 32; put(s.haze[0], s.haze[1], s.haze[2], s.bloom);
+    memcpy(o, s.lamp, sizeof s.lamp); o += 32; memcpy(o, s.glow, sizeof s.glow); o += 32; put(s.haze[0], s.haze[1], s.haze[2], s.bloom); put(s.beat[0], s.beat[1], s.beat[2], s.aim[1]);
     for (int k = 0; k < 8; ++k) if (n[32 + 8 + 64 + 16 + k * 4 + 2] <= 0) { n[32 + 8 + 64 + 16 + k * 4 + 2] = 1; } for (int k = 0; k < 8; ++k) if (n[32 + 8 + 64 + 16 + k * 4 + 3] <= 0) n[32 + 8 + 64 + 16 + k * 4 + 3] = 1;
     memcpy(vpWas_, n, sizeof vpWas_); memcpy(fxWas_, s.fx, sizeof fxWas_); tWas_ = s.t; was_ = s.which;
     u->updateDynamicBuffer(u_.get(), 0, sizeof n, n);

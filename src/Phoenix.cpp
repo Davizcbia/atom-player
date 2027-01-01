@@ -45,27 +45,18 @@ constexpr Passage path3D[] = {
     {2.70759,215.04461,.552543,.637267,-.255288,-.048225},
     {1.74861,228.41436,.517790,.674757,-.006657,-.365120}
 };
+// Where we really fly past the real clouds, against the line they were measured from: aside (x, y down, in its lengths) and how much later. The one who filmed turned his camera up after the two and the
+// angel; ours looks straight ahead, so she passes a little lower. The two pass overhead: their feet stay in the picture to the end, as there.
+constexpr double kAside[6][3] = {{0, 0, 0}, {0, 0, 0}, {0, .07, 0}, {0, 0, 0}, {0, 0, 0}, {-.009, -.015, .12}};
+Passage flown(int which) { Passage p = path3D[which]; p.dx += kAside[which][0]; p.dy += kAside[which][1]; p.crossing += kAside[which][2]; return p; }
 constexpr float kScan[6][12] = {{1.f, .0045f, 1, 1.9f, 1.75f, 1.35f, .55f, .35f, .55f, 1, .92f, 0}, {.0f, .0035f, 1, 1.0f, 1.20f, 1.10f, .45f, .35f, .5f, 1, .84f, 1}, {.8f, .0022f, .5f, 1.4f, 1.60f, 1.30f, .25f, .20f, 0, 1, .95f, 1},
     {.0f, .0022f, .5f, 1.1f, 1.18f, 1.10f, .30f, .30f, .1f, 1, .96f, 1}, {.35f, .0040f, .8f, 1.6f, 1.75f, 1.45f, .60f, .45f, .7f, 1, .80f, 1}, {.5f, .0025f, .5f, 1.1f, 1.20f, 1.10f, .25f, .25f, 0, 1, .93f, 1}};
 // The real clouds: the cool light, the warm one, all of it, how much it glows round about
-constexpr float kVolume[6][4] = {{1.62f, 1.05f, 1.1f, .80f}, {1.40f, .90f, 1.1f, .75f}, {1.62f, 1.0f, 1.1f, .85f}, {1.70f, 1.0f, 1.1f, .85f}, {1.95f, 1.12f, 1.1f, 1.0f}, {1.60f, .82f, 1.1f, .90f}};
-// From close by a sculpture is not the far look enlarged: an arm comes towards us, a wing lies across. Two of them were measured twice, from far and from close by; out of both times follows how far before or behind the rest
-// every place of it stands, so where it is seen from anywhere on our way past it (Bend). It is one sculpture all the way: never may one look go over into another.
-// which | how many of the sculpture's own lengths one of the path's is, where the path's middle lies in it | the two seconds | the places: at the first second and at the second (x, y up, in the path's lengths), and where they lie on the sculpture
-constexpr int kMarks = 28;
-struct Near { int which; double grow, dx, dy, from, to; bool late; int marks; float mark[kMarks][4]; double grow2, dx2, dy2; };
-constexpr float ax(double x) { return float((x / 1000 - .5) * 1600 / 1580); }
-constexpr float ay(double y) { return float(.5 - y / 987); }
-constexpr float bx(double x) { return float((x + 200) / 2200 - 2040. / 2200 / 2); } // the whole angel (tools/phoenixfit/whole.py)
-constexpr float by(double y) { return float(.5 - y / 2200); }
-constexpr float cx(double x) { return float((x / 2765 - .5) * 2765 / 1166); }
-constexpr float cy(double y) { return float(.5 - y / 1166); }
-constexpr float ex(double x) { return float((x - 960) / 880); }
-constexpr float ey(double y) { return float(.5 - (y - 200) / 880); }
-// late: the sculpture is made as it was seen the second time, else as the first; how many places; grow2, dx2, dy2: the second time's lengths against the path's
-constexpr Near kNear[] = {{Sculpt::Angel, 1.19789, -0.09933, 0.16977, 183.0, 187.4, true, 22, {{ax(580), ay(360), bx(815), by(370)}, {ax(607), ay(455), bx(915), by(560)}, {ax(490), ay(440), bx(600), by(560)}, {ax(440), ay(512), bx(400), by(640)}, {ax(450), ay(610), bx(345), by(980)}, {ax(486), ay(659), bx(463), by(1197)}, {ax(517), ay(673), bx(591), by(1226)}, {ax(572), ay(716), bx(743), by(1395)}, {ax(613), ay(644), bx(904), by(1101)}, {ax(587), ay(745), bx(788), by(1497)}, {ax(512), ay(728), bx(587), by(1401)}, {ax(540), ay(870), bx(642), by(1885)}, {ax(532), ay(955), bx(619), by(2140)}, {ax(865), ay(95), bx(1450), by(50)}, {ax(950), ay(245), bx(1715), by(195)}, {ax(855), ay(385), bx(1500), by(430)}, {ax(655), ay(310), bx(1040), by(340)}, {ax(258), ay(90), bx(235), by(80)}, {ax(390), ay(350), bx(500), by(420)}, {ax(330), ay(510), bx(240), by(740)}, {ax(100), ay(310), bx(20), by(540)}, {ax(560), ay(560), bx(720), by(800)}}, 1.19789, -0.09933, 0.16977},
-    // the two: the one who filmed followed them up, so they stay in the picture to the end; how large, after the fixed camera at 226 s and the recording's own growth since
-    {Sculpt::Pair, 1, 0, 0, 225.5, 227.2, false, 28, {{cx(1375), cy(305), ex(985), ey(298)}, {cx(1328), cy(305), ex(937), ey(300)}, {cx(1422), cy(305), ex(1033), ey(298)}, {cx(1375), cy(262), ex(985), ey(264)}, {cx(1375), cy(352), ex(985), ey(333)}, {cx(1270), cy(370), ex(800), ey(345)}, {cx(1232), cy(640), ex(790), ey(455)}, {cx(1232), cy(530), ex(772), ey(400)}, {cx(1465), cy(385), ex(1130), ey(325)}, {cx(1550), cy(645), ex(1195), ey(510)}, {cx(1535), cy(500), ex(1200), ey(410)}, {cx(1170), cy(815), ex(700), ey(645)}, {cx(1145), cy(770), ex(622), ey(595)}, {cx(1502), cy(615), ex(1132), ey(480)}, {cx(1375), cy(705), ex(955), ey(608)}, {cx(1290), cy(935), ex(850), ey(760)}, {cx(1235), cy(1075), ex(795), ey(1000)}, {cx(1530), cy(755), ex(1168), ey(670)}, {cx(1540), cy(1100), ex(1185), ey(1015)}, {cx(1053), cy(174), ex(700), ey(285)}, {cx(327), cy(539), ex(20), ey(640)}, {cx(947), cy(547), ex(560), ey(545)}, {cx(1818), cy(199), ex(1370), ey(308)}, {cx(2266), cy(347), ex(1760), ey(395)}, {cx(1818), cy(514), ex(1390), ey(520)}, {cx(2697), cy(495), ex(2130), ey(560)}, {cx(1382), cy(853), ex(1000), ey(728)}, {cx(1358), cy(868), ex(966), ey(762)}}, 1.47, .038, .319}};
+constexpr float kVolume[6][4] = {{1.88f, 1.06f, 1.1f, 1.45f}, {1.50f, .92f, 1.15f, 1.20f}, {2.30f, 1.10f, 1.15f, .85f}, {2.05f, 1.12f, 1.12f, 1.25f}, {2.02f, 1.08f, 1.1f, 1.35f}, {1.85f, .86f, 1.1f, 1.35f}};
+// The angel was measured from close by: how many of the sculpture's own lengths one of the path's is, where the path's middle lies in it. The light on her and on the two was measured at two seconds and
+// wanders between them (late: it was made with the second one's). Where their parts stand in space is in their .dep files (2026-12-31): we fly past them, no picture of them is ever bent, stopped or enlarged.
+struct Near { int which; double grow, dx, dy, from, to; bool late; };
+constexpr Near kNear[] = {{Sculpt::Angel, 1.19789, -0.09933, 0.16977, 183.0, 187.4, true}, {Sculpt::Pair, 1, 0, 0, 225.5, 227.2, false}};
 constexpr float kDeep[6] = {1.55f, 1.18f, 1.50f, 1.60f, 1.40f, 1.55f}; // how dark their shadows are
 // After the last second they were measured at, how the turning ones slide out of the picture, read off the two cameras online: which, second, how much larger, where a place on it is (shares of the fixed camera's width)
 constexpr double kGone[][5] = {
@@ -109,12 +100,12 @@ bool Phoenix::load(const QString& folder)
     for (int k = 0; k < 2; ++k) song_[k].read(folder_ + QStringLiteral("song%1.bin").arg(k + 1)); // without it the player's word is taken
     QFile f(folder_ + QStringLiteral("flight.txt"));
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) { error = QStringLiteral("no ") + f.fileName(); return false; }
-    QFile more(folder_ + QStringLiteral("flight2.txt")); // seconds read off again later (flight.txt stays as it is: an older program reads it too)
-    [[maybe_unused]] const bool read = more.open(QIODevice::ReadOnly | QIODevice::Text);
+    QByteArray all = f.readAll(); // and the seconds read off again later (what is there already stays as it is: older programs read it too)
+    for (const char* name : {"flight2.txt", "flight3.txt"}) if (QFile more(folder_ + QLatin1String(name)); more.open(QIODevice::ReadOnly | QIODevice::Text)) all += '\n' + more.readAll();
     rows_.clear(); down_.clear(); wings_.clear(); each_.clear(); swept_.clear(); legs_.clear(); heads_.clear(); look_.clear(); air_.clear(); statue_.clear(); embers_.rows.clear();
-    QTextStream in(&f), in2(&more);
-    while (!in.atEnd() || (more.isOpen() && !in2.atEnd())) {
-        const QStringList v = (in.atEnd() ? in2 : in).readLine().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QTextStream in(&all, QIODevice::ReadOnly);
+    while (!in.atEnd()) {
+        const QStringList v = in.readLine().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
         if (v.isEmpty() || v[0].startsWith(QLatin1Char('#'))) continue;
         if (v[0] == QLatin1String("-") && v.size() >= 4) { // "- W 214 218.6": what was read before goes
             const double from = v[2].toDouble(), to = v[3].toDouble();
@@ -139,7 +130,7 @@ bool Phoenix::load(const QString& folder)
         else if (v[0] == QLatin1String("S") && v.size() >= 3) statue_.push_back({v[1], v[2] == QLatin1String("1"), {}});
         else if (v[0] == QLatin1String("K") && v.size() >= 7 && !statue_.empty()) { std::array<double, 6> k{}; for (int i = 0; i < 6; ++i) k[size_t(i)] = v[i + 1].toDouble(); statue_.back().key.push_back(k); }
     }
-    if (more.isOpen()) {
+    { // those read later are put among the others
         auto first = [](const auto& a, const auto& b) { return a[0] < b[0]; };
         auto early = [](const auto& a, const auto& b) { return a.t < b.t; };
         std::stable_sort(rows_.begin(), rows_.end(), early); std::stable_sort(embers_.rows.begin(), embers_.rows.end(), early); std::stable_sort(down_.begin(), down_.end());
@@ -574,13 +565,56 @@ std::vector<Phoenix::Turn> Phoenix::readTurns(const QString& folder)
     return all;
 }
 
+void Phoenix::Volume::stood(double* c, double* grow) const // where the camera stood that measured it, in its own lengths, and how many of those one of the path's is
+{
+    float p[4]; path3D[which].centre(double(when), p);
+    c[0] = -double(p[0]); c[1] = -double(p[1]); c[2] = double(p[2]); *grow = 1;
+    for (const Near& e : kNear) if (e.which == which) { *grow = e.grow; c[0] = e.grow * c[0] + e.dx; c[1] = e.grow * c[1] + e.dy; c[2] *= e.grow; }
+}
+
+constexpr int kBillows = 128;
+// The heads of a cloud, one on the other, four sizes: how far each place bulges out, and which way it slopes there (so that every head has its own lit and its own dark side for one look at the picture). Goes on without a seam.
+static std::vector<uchar> billowed()
+{
+    const int P = kBillows;
+    std::vector<float> h(size_t(P) * P * P);
+    struct Size { int cells; float much; };
+    const Size sizes[] = {{4, .46f}, {8, .28f}, {16, .17f}, {32, .09f}};
+    std::vector<std::vector<std::array<float, 3>>> at;
+    std::mt19937 rng(29);
+    for (const Size& s : sizes) { at.emplace_back(size_t(s.cells) * s.cells * s.cells); for (auto& a : at.back()) for (float& c : a) c = float(rng() >> 8) / 16777216.f; }
+    auto each = [&](auto f) { std::vector<std::thread> w; const int k = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 8); for (int i = 0; i < k; ++i) w.emplace_back([=] { for (int z = i; z < P; z += k) f(z); }); for (auto& t : w) t.join(); };
+    each([&](int z) {
+        for (int y = 0; y < P; ++y) for (int x = 0; x < P; ++x) {
+            float sum = 0;
+            for (size_t o = 0; o < 4; ++o) {
+                const int C = sizes[o].cells; const float p[3] = {(float(x) + .5f) * C / P, (float(y) + .5f) * C / P, (float(z) + .5f) * C / P}; const int X = int(p[0]), Y = int(p[1]), Z = int(p[2]);
+                float best = 9;
+                for (int k = -1; k < 2; ++k) for (int j = -1; j < 2; ++j) for (int i = -1; i < 2; ++i) { const auto& a = at[o][size_t((Z + k + C) % C) * C * C + size_t((Y + j + C) % C) * C + size_t((X + i + C) % C)]; const float q[3] = {X + i + a[0] - p[0], Y + j + a[1] - p[1], Z + k + a[2] - p[2]}; best = std::min(best, q[0] * q[0] + q[1] * q[1] + q[2] * q[2]); }
+                sum += sizes[o].much * std::max(0.f, 1 - best * 1.05f); // round on top, creased where two of them meet
+            }
+            h[size_t(z) * P * P + size_t(y) * P + size_t(x)] = sum;
+        }
+    });
+    std::vector<uchar> r(h.size() * 4);
+    each([&](int z) {
+        auto of = [&](int x, int y, int k) { return h[size_t((k + P) % P) * P * P + size_t((y + P) % P) * P + size_t((x + P) % P)]; };
+        for (int y = 0; y < P; ++y) for (int x = 0; x < P; ++x) {
+            const float v[4] = {of(x, y, z), (of(x + 1, y, z) - of(x - 1, y, z)) * P / 48 + .5f, (of(x, y + 1, z) - of(x, y - 1, z)) * P / 48 + .5f, (of(x, y, z + 1) - of(x, y, z - 1)) * P / 48 + .5f}; // the slopes from -12 to 12
+            for (size_t c = 0; c < 4; ++c) r[(size_t(z) * P * P + size_t(y) * P + size_t(x)) * 4 + c] = uchar(std::clamp(v[c], 0.f, 1.f) * 255 + .5f);
+        }
+    });
+    return r;
+}
+
 constexpr int kPuffs = 96; // cells of the fine billows, across
 Phoenix::Blocks Phoenix::readBlocks(const QString& folder)
 {
     Blocks r;
     for (int i = 0; i < 6; ++i) {
-        QFile f(folder + QStringLiteral("cloud/%1.cld").arg(QLatin1String(Sculpt::name(i))));
-        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QString own = folder + QStringLiteral("cloud/%1.").arg(QLatin1String(Sculpt::name(i)));
+        QFile f(QFile::exists(own + QStringLiteral("body")) ? own + QStringLiteral("body") : own + QStringLiteral("cld")), g(own + QStringLiteral("dep"));
+        if (!f.open(QIODevice::ReadOnly) || !g.open(QIODevice::ReadOnly)) continue;
         const QByteArray b = f.readAll();
         const int head = 4 + 12 + 40;
         if (b.size() < head || !b.startsWith("CLD2")) continue;
@@ -595,10 +629,31 @@ Phoenix::Blocks Phoenix::readBlocks(const QString& folder)
         if (size_t(d.size()) != N * 4) continue;
         k.at.resize(N * 4);
         for (size_t c = 0; c < 4; ++c) { const auto* p = reinterpret_cast<const uchar*>(d.constData()) + c * N; uchar v = 0; for (size_t j = 0; j < N; ++j) { v = j % size_t(n[0]) ? uchar(v + p[j]) : p[j]; k.at[j * 4 + c] = v; } }
+        const QByteArray far = g.readAll();
+        qint32 m[2] = {}; if (far.size() > 12) std::memcpy(m, far.constData() + 4, 8);
+        if (!far.startsWith("DEP1") || std::min(m[0], m[1]) < 8 || std::max(m[0], m[1]) > 1024) continue;
+        const size_t D = size_t(m[0]) * size_t(m[1]);
+        QByteArray y(4, 0); qToBigEndian(quint32(D * 8), y.data()); y.append(far.constData() + 12, far.size() - 12);
+        const QByteArray e = qUncompress(y);
+        if (size_t(e.size()) != D * 8) continue;
+        k.dw = m[0]; k.dh = m[1]; k.deep.resize(D * 4);
+        for (size_t c = 0; c < 4; ++c) for (size_t j = 0; j < D; ++j) std::memcpy(&k.deep[j * 4 + c], e.constData() + (c * D + j) * 2, 2);
         r.all.push_back(std::move(k));
     }
     if (r.all.empty()) return r;
     // The fine billows: how far to the nearest of points strewn about, for three sizes, and smooth noise; it goes on without a seam.
+    r.billows = billowed();
+    r.pw = r.ph = 1; r.plumes = {128, 128, 128, 0}; // none, if the file is not there
+    if (QFile f(folder + QStringLiteral("cloud/relief.plu")); f.open(QIODevice::ReadOnly)) {
+        const QByteArray b = f.readAll();
+        qint32 n[2] = {}; if (b.size() > 12) std::memcpy(n, b.constData() + 4, 8);
+        if (b.startsWith("PLU1") && std::min(n[0], n[1]) > 8 && std::max(n[0], n[1]) <= 2048) {
+            const size_t N = size_t(n[0]) * size_t(n[1]);
+            QByteArray z(4, 0); qToBigEndian(quint32(N * 4), z.data()); z.append(b.constData() + 12, b.size() - 12);
+            const QByteArray d = qUncompress(z);
+            if (size_t(d.size()) == N * 4) { r.pw = n[0]; r.ph = n[1]; r.plumes.resize(N * 4); for (size_t c = 0; c < 4; ++c) { uchar v = 0; for (size_t j = 0; j < N; ++j) { const uchar p = uchar(d[qsizetype(c * N + j)]); v = j % size_t(n[0]) ? uchar(v + p) : p; r.plumes[j * 4 + c] = v; } } }
+        }
+    }
     const int P = kPuffs;
     r.puffs.resize(size_t(P) * P * P * 4);
     std::mt19937 rng(11);
@@ -633,7 +688,8 @@ std::vector<Phoenix::Relief> Phoenix::readScans(const QString& folder)
     std::vector<Relief> all;
     for (int i = 0; i < 6; ++i) for (const char* more : {"", "2", "3"}) {
         const QString own = folder + QStringLiteral("cloud/%1%2.scn").arg(QLatin1String(Sculpt::name(i)), QLatin1String(more)); // measured again, finer, for the real clouds; those in scan/ belong to the versions before
-        QFile f(QFile::exists(own) ? own : folder + QStringLiteral("scan/%1%2.scn").arg(QLatin1String(Sculpt::name(i)), QLatin1String(more)));
+        const QString again = folder + QStringLiteral("cloud/%1%2.front").arg(QLatin1String(Sculpt::name(i)), QLatin1String(more)); // formed again since (tools/nebula/cloud/legs6.py)
+        QFile f(QFile::exists(again) ? again : QFile::exists(own) ? own : folder + QStringLiteral("scan/%1%2.scn").arg(QLatin1String(Sculpt::name(i)), QLatin1String(more)));
         if (!f.open(QIODevice::ReadOnly)) continue;
         const QByteArray b = f.readAll();
         const int head = 4 + 16 + 72;
@@ -657,79 +713,26 @@ std::vector<Phoenix::Relief> Phoenix::readScans(const QString& folder)
         }
         const std::vector<uint16_t> light = lampLight(p + N * 2, p + N * 5 + M, r.w, r.h, r.gw, r.gh, r.f[1], &r.f[5], kDeep[i]);
         for (size_t j = 0; j < N; ++j) { const uchar a = p[N * 4 + j]; r.at[j * 4] = half(sum[j]); r.at[j * 4 + 1] = light[j * 2]; r.at[j * 4 + 2] = half(float(a) / 255.f); r.at[j * 4 + 3] = light[j * 2 + 1]; if (a > 4) { r.lo = std::min(r.lo, sum[j]); r.hi = std::max(r.hi, sum[j]); } }
-        for (const Near& e : kNear) if (e.which == i) for (int m = 0; m < e.marks; ++m) {
-            const float* q = e.mark[m] + (e.late ? 2 : 0);
-            const int X = int((q[0] * float(r.h) / float(r.w) + .5f) * float(r.w)), Y = int((.5f - q[1]) * float(r.h));
-            double all = 1e-3, z = 0;
-            for (int y = std::max(0, Y - 12); y < std::min(r.h, Y + 13); y += 3) for (int x = std::max(0, X - 12); x < std::min(r.w, X + 13); x += 3) { const size_t j = size_t(y) * size_t(r.w) + size_t(x); all += p[N * 4 + j]; z += double(sum[j]) * p[N * 4 + j]; }
-            r.tall[size_t(m)] = float(z / all);
-        }
         if (QFile::exists(own)) lightOn(r.at, r.w, r.h);
         r.gw = int(tw); r.gh = int(th);
         r.lamps.resize(M * 4);
         for (size_t j = 0; j < M; ++j) { r.lamps[j * 4] = p[N * 5 + j]; r.lamps[j * 4 + 3] = 0; }
-        QFile g(folder + QStringLiteral("cloud/%1.lit").arg(QLatin1String(Sculpt::name(i)))); // how it was lit at the other of the two times (whole.py, light_pair.py): half as many points, each as the step from the one before it
+        const QString lit2 = folder + QStringLiteral("cloud/%1.light").arg(QLatin1String(Sculpt::name(i))); // the same, and where it holds the whole way (legs6.py)
+        QFile g(QFile::exists(lit2) ? lit2 : folder + QStringLiteral("cloud/%1.lit").arg(QLatin1String(Sculpt::name(i)))); // how it was lit at the other of the two times (whole.py, light_pair.py): half as many points, each as the step from the one before it
         if (g.open(QIODevice::ReadOnly)) {
             const QByteArray l = g.readAll();
             qint32 s[2] = {}; if (l.size() > 12) std::memcpy(s, l.constData() + 4, 8);
-            QByteArray q(4, 0); qToBigEndian(quint32(M * 2), q.data()); q.append(l.constData() + 12, std::max<qsizetype>(0, l.size() - 12));
-            const QByteArray e = l.startsWith("LIT1") && size_t(s[0]) == tw && size_t(s[1]) == th ? qUncompress(q) : QByteArray();
-            if (size_t(e.size()) == M * 2) for (int k = 0; k < 2; ++k) for (size_t y = 0; y < th; ++y) {
+            QByteArray q(4, 0); const size_t planes = l.startsWith("LIT2") ? 3 : 2; qToBigEndian(quint32(M * planes), q.data()); q.append(l.constData() + 12, std::max<qsizetype>(0, l.size() - 12));
+            const QByteArray e = l.startsWith("LIT") && size_t(s[0]) == tw && size_t(s[1]) == th ? qUncompress(q) : QByteArray();
+            if (size_t(e.size()) == M * 3) for (size_t y = 0; y < th; ++y) { uchar v = 0; for (size_t x = 0; x < tw; ++x) { v = uchar(v + uchar(e[qsizetype((2 * th + y) * tw + x)])); r.hold.push_back(v); } }
+            if (size_t(e.size()) == M * planes) for (int k = 0; k < 2; ++k) for (size_t y = 0; y < th; ++y) {
                 uchar v = 0;
-                for (size_t x = 0; x < tw; ++x) { v = uchar(v + uchar(e[qsizetype((size_t(k) * th + y) * tw + x)])); const size_t j = (y * tw + x) * 4; r.lamps[j + 1 + size_t(k)] = uchar(std::clamp(std::pow(float(v) / 127.5f, kDeep[i]) * 127.5f + .5f, 0.f, 255.f)); r.lamps[j + 3] = 255; }
+                for (size_t x = 0; x < tw; ++x) { v = uchar(v + uchar(e[qsizetype((size_t(k) * th + y) * tw + x)])); const size_t j = (y * tw + x) * 4; r.lamps[j + 1 + size_t(k)] = uchar(std::clamp(std::pow(float(v) / 127.5f, kDeep[i]) * 127.5f + .5f, 0.f, 255.f)); r.lamps[j + 3] = uchar(r.hold.empty() ? 128 : 128 + r.hold[y * tw + x] * 127 / 255); }
             }
         }
         all.push_back(std::move(r));
     }
     return all;
-}
-
-// Where the places of a sculpture are seen at second t, and how all between them is bent for it: a thin sheet through them (r r log r), without kinks.
-// o: kMarks rows: where a place is seen, its weight; two rows: the even part. What it gives: from a place in the picture to where on the sculpture one looks there.
-static double bend(const Near& e, const std::array<float, 28>& tall, double t, float* o)
-{
-    t = e.to - .10 * std::log1p(std::exp((e.to - t) / .10)); // it was not measured any nearer: from there on its own depth carries it past us
-    struct Eye { double x, y, z; };
-    auto eye = [&](double s) { float p[4]; path3D[e.which].centre(s, p); return Eye{-double(p[0]), -double(p[1]), double(p[2])}; };
-    auto seen = [](const Eye& c, double x, double y, double z, double* q) { const double k = c.z / std::max(c.z - z, .45 * c.z); q[0] = c.x + (x - c.x) * k; q[1] = c.y + (y - c.y) * k; }; // on the plane through its middle
-    const Eye one = eye(e.from), two = eye(e.to), now = eye(t), made = eye(e.late ? e.to : e.from);
-    const double way = std::clamp((1 / std::max(now.z, .05) - 1 / one.z) / (1 / two.z - 1 / one.z), 0.0, 1.0), w = way * way * (3 - 2 * way);
-    double q[kMarks][2], v[kMarks][2];
-    const int K = e.marks, n = K + 3;
-    for (int m = 0; m < K; ++m) {
-        const float* k = e.mark[m];
-        const double a[2] = {k[0], k[1]}, b[2] = {(double(k[2]) - e.dx2) / e.grow2, (double(k[3]) - e.dy2) / e.grow2};
-        const double ca[2] = {one.x, one.y}, cb[2] = {two.x, two.y};
-        double up = 0, down = .004;
-        for (int c = 0; c < 2; ++c) { const double s = (a[c] - ca[c]) / one.z - (b[c] - cb[c]) / two.z; up += (a[c] - b[c]) * s; down += s * s; }
-        const double z = std::clamp(up / down, -.45, .22);
-        double x[2], qa[2], qb[2];
-        for (int c = 0; c < 2; ++c) x[c] = .5 * (a[c] - (a[c] - ca[c]) * z / one.z + b[c] - (b[c] - cb[c]) * z / two.z);
-        seen(one, x[0], x[1], z, qa); seen(two, x[0], x[1], z, qb); seen(now, x[0], x[1], z, q[m]);
-        for (int c = 0; c < 2; ++c) q[m][c] += (a[c] - qa[c]) * (1 - w) + (b[c] - qb[c]) * w;
-        // and where the sculpture itself, as thick as it is, would show this place
-        const double* own = e.late ? b : a; const double h = double(tall[size_t(m)]) / e.grow, f = (made.z - h) / made.z;
-        double r[2]; seen(now, made.x + (own[0] - made.x) * f, made.y + (own[1] - made.y) * f, h, r);
-        for (int c = 0; c < 2; ++c) { v[m][c] = (r[c] - q[m][c]) * e.grow; q[m][c] = q[m][c] * e.grow + (c ? e.dy : e.dx); }
-    }
-    double A[kMarks + 3][kMarks + 5] = {};
-    auto u = [](double d2) { return d2 * std::log(d2 + 1e-9); };
-    for (int i = 0; i < K; ++i) {
-        for (int j = 0; j < K; ++j) { const double x = q[i][0] - q[j][0], y = q[i][1] - q[j][1]; A[i][j] = u(x * x + y * y); }
-        A[i][i] += .0015;
-        A[i][K] = A[K][i] = 1;
-        for (int c = 0; c < 2; ++c) { A[i][K + 1 + c] = A[K + 1 + c][i] = q[i][c]; A[i][n + c] = v[i][c]; }
-    }
-    for (int i = 0; i < n; ++i) {
-        int best = i;
-        for (int j = i + 1; j < n; ++j) if (std::abs(A[j][i]) > std::abs(A[best][i])) best = j;
-        std::swap(A[i], A[best]);
-        if (std::abs(A[i][i]) < 1e-12) return w;
-        for (int j = 0; j < n; ++j) if (j != i) { const double f = A[j][i] / A[i][i]; for (int k = i; k < n + 2; ++k) A[j][k] -= f * A[i][k]; }
-    }
-    for (int m = 0; m < K; ++m) for (int c = 0; c < 2; ++c) { o[m * 4 + c] = float(q[m][c]); o[m * 4 + 2 + c] = float(A[m][n + c] / A[m][m]); }
-    for (int c = 0; c < 2; ++c) for (int k = 0; k < 3; ++k) o[(kMarks + c) * 4 + k] = float(A[K + k][n + c] / A[K + k][K + k]);
-    return w; // how far it has come from the first time to the second
 }
 
 bool Phoenix::pictures(QRhiResourceUpdateBatch* u)
@@ -831,7 +834,7 @@ bool Phoenix::pictures(QRhiResourceUpdateBatch* u)
             const Relief r = std::move(read_.front());
             read_.erase(read_.begin()); // in their order: a second look lies over the first
             Scan s;
-            s.which = r.which; s.tall = r.tall; s.h = r.h; s.aspect = float(r.w) / float(r.h); s.lo = r.lo; s.hi = r.hi; s.when = r.when; std::copy(std::begin(r.f), std::end(r.f), s.f);
+            s.which = r.which; s.h = r.h; s.aspect = float(r.w) / float(r.h); s.lo = r.lo; s.hi = r.hi; s.when = r.when; std::copy(std::begin(r.f), std::end(r.f), s.f);
             s.pic.reset(rhi_->newTexture(QRhiTexture::RGBA16F, QSize(r.w, r.h), 1, QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
             s.lamps.reset(rhi_->newTexture(QRhiTexture::RGBA8, QSize(r.gw, r.gh), 1, QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
             s.u.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 144));
@@ -859,6 +862,24 @@ bool Phoenix::pictures(QRhiResourceUpdateBatch* u)
             QRhiTextureUploadDescription d; d.setEntries(slices.begin(), slices.end());
             u->uploadTexture(puffs_.get(), d);
             blocks_.puffs = {};
+            {
+                const int B2 = kBillows, layer = B2 * B2 * 4;
+                billows_.reset(rhi_->newTexture(QRhiTexture::RGBA8, B2, B2, B2, 1, QRhiTexture::ThreeDimensional | QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
+                tiled_.reset(rhi_->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Repeat, QRhiSampler::Repeat, QRhiSampler::Repeat));
+                if (!billows_->create() || !tiled_->create()) { error = QStringLiteral("no room for the phoenix's clouds"); return false; }
+                std::vector<QRhiTextureUploadEntry> parts;
+                for (int z = 0; z < B2; ++z) { QRhiTextureSubresourceUploadDescription q(blocks_.billows.data() + size_t(z) * size_t(layer), quint32(layer)); q.setDataStride(B2 * 4); parts.push_back({z, 0, q}); }
+                QRhiTextureUploadDescription all; all.setEntries(parts.begin(), parts.end());
+                u->uploadTexture(billows_.get(), all);
+                u->generateMips(billows_.get());
+                blocks_.billows = {};
+                plumes_.reset(rhi_->newTexture(QRhiTexture::RGBA8, QSize(blocks_.pw, blocks_.ph), 1, QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
+                if (!plumes_->create()) { error = QStringLiteral("no room for the phoenix's clouds"); return false; }
+                QRhiTextureSubresourceUploadDescription q(blocks_.plumes.data(), quint32(blocks_.plumes.size())); q.setDataStride(quint32(blocks_.pw) * 4);
+                u->uploadTexture(plumes_.get(), QRhiTextureUploadDescription({0, 0, q}));
+                u->generateMips(plumes_.get());
+                blocks_.plumes = {};
+            }
             if (!waits) return true;
         }
     }
@@ -868,19 +889,34 @@ bool Phoenix::pictures(QRhiResourceUpdateBatch* u)
         Volume v;
         v.which = b.which;  v.cell = (b.hi[1] - b.lo[1]) / float(b.n[1]); std::copy(b.lo, b.lo + 3, v.lo); std::copy(b.hi, b.hi + 3, v.hi); std::copy(b.look, b.look + 4, v.look);
         v.pic.reset(rhi_->newTexture(QRhiTexture::RGBA8, b.n[0], b.n[1], b.n[2], 1, QRhiTexture::ThreeDimensional));
-        v.u.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 144 + (kMarks + 3) * 16));
-        if (!v.pic->create() || !v.u->create()) { error = QStringLiteral("no room for the phoenix's clouds"); return false; }
+        v.u.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 192));
+        v.deep.reset(rhi_->newTexture(QRhiTexture::RGBA16F, QSize(b.dw, b.dh)));
+        if (!v.pic->create() || !v.u->create() || !v.deep->create()) { error = QStringLiteral("no room for the phoenix's clouds"); return false; }
         std::vector<QRhiTextureUploadEntry> slices;
         const int one = b.n[0] * b.n[1] * 4;
         for (int z = 0; z < b.n[2]; ++z) { QRhiTextureSubresourceUploadDescription d(b.at.data() + size_t(z) * size_t(one), quint32(one)); d.setDataStride(quint32(b.n[0]) * 4); slices.push_back({z, 0, d}); }
         QRhiTextureUploadDescription d; d.setEntries(slices.begin(), slices.end());
         u->uploadTexture(v.pic.get(), d);
+        { QRhiTextureSubresourceUploadDescription e(b.deep.data(), quint32(b.deep.size() * 2)); e.setDataStride(quint32(b.dw) * 8); u->uploadTexture(v.deep.get(), QRhiTextureUploadDescription({0, 0, e})); }
         const Scan* front = nullptr;
         for (const Scan& s : scans_) if (s.which == b.which && !front) front = &s;
         if (!front) continue; // its body without its face is nothing
-        v.high = front->h; v.when = front->when; v.tall = front->tall; v.aspect = front->aspect;
+        v.high = front->h; v.when = front->when; v.aspect = front->aspect;
+        { // the room it fills, and when we have passed the last of it
+            double c[3], grow; v.stood(c, &grow);
+            float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+            const int h = b.dh;
+            for (int y = 0; y < h; ++y) for (int x = 0; x < b.dw; ++x) {
+                const double X = ((x + .5) / b.dw - .5) * double(v.aspect), Y = .5 - (y + .5) / h, m = .05;
+                if (X < double(b.lo[0]) - m || X > double(b.hi[0]) + m || Y < double(b.lo[1]) - m || Y > double(b.hi[1]) + m) continue;
+                qfloat16 e; std::memcpy(&e, &b.deep[size_t(y * b.dw + x) * 4], 2); const double far = double(float(e)), large = 1 - far / c[2];
+                for (const float w : {b.lo[2], b.hi[2]}) for (const double side : {-m, m}) { const double z = far + large * double(w), k = (c[2] - z) / c[2], p[3] = {c[0] + (X + side - c[0]) * k, c[1] + (Y + side - c[1]) * k, z}; for (int i = 0; i < 3; ++i) { lo[i] = std::min(lo[i], float(p[i])); hi[i] = std::max(hi[i], float(p[i])); } }
+            }
+            std::copy(lo, lo + 3, v.all); std::copy(hi, hi + 3, v.all + 3);
+            v.until = flown(v.which).crossing - double(lo[2]) / (grow * kFocal / (.405 * path3D[v.which].scale));
+        }
         v.srb.reset(rhi_->newShaderResourceBindings());
-        v.srb->setBindings({B::uniformBuffer(0, both, u_.get()), B::sampledTexture(1, both, pose_.get(), near_.get()), B::uniformBuffer(2, both, v.u.get()), B::sampledTexture(3, B::FragmentStage, v.pic.get(), linear_.get()), B::sampledTexture(4, B::FragmentStage, puffs_.get(), round_.get()), B::sampledTexture(5, B::FragmentStage, front->pic.get(), mips_.get()), B::sampledTexture(6, B::FragmentStage, front->lamps.get(), mips_.get())});
+        v.srb->setBindings({B::uniformBuffer(0, both, u_.get()), B::sampledTexture(1, both, pose_.get(), near_.get()), B::uniformBuffer(2, both, v.u.get()), B::sampledTexture(3, B::FragmentStage, v.pic.get(), linear_.get()), B::sampledTexture(4, B::FragmentStage, puffs_.get(), round_.get()), B::sampledTexture(5, B::FragmentStage, front->pic.get(), mips_.get()), B::sampledTexture(6, B::FragmentStage, front->lamps.get(), mips_.get()), B::sampledTexture(7, B::FragmentStage, v.deep.get(), linear_.get()), B::sampledTexture(8, B::FragmentStage, billows_.get(), tiled_.get()), B::sampledTexture(9, B::FragmentStage, plumes_.get(), mips_.get())});
         v.srb->create();
         volumes_.push_back(std::move(v));
         if (!waits) return true;
@@ -996,7 +1032,7 @@ void Phoenix::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double
         skySrb_.reset(rhi_->newShaderResourceBindings());
         skySrb_->setBindings({B::uniformBuffer(0, B::VertexStage | B::FragmentStage, u_.get()), B::sampledTexture(1, B::VertexStage | B::FragmentStage, pose_.get(), near_.get()), B::sampledTexture(2, B::FragmentStage, heaven_.get(), near_.get()), B::sampledTexture(3, B::FragmentStage, embers_.stars(), linear_.get())});
         skySrb_->create();
-        const int tall = scanned_ ? std::min(2160, inner_.height()) : std::min(1080, std::max(720, inner_.height() / 2)); // the measured ones are quick to draw, and finer
+        const int tall = scanned_ ? std::min(1728, inner_.height() * 4 / 5) : std::min(1080, std::max(720, inner_.height() / 2)); // the clouds are soft: at this size nothing of them is lost (2026-12-31)
         cloud_.reset(rhi_->newTexture(QRhiTexture::RGBA16F, QSize(std::max(2, tall * inner_.width() / std::max(1, inner_.height())), tall), 1, QRhiTexture::RenderTarget | QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips)); cloud_->create();
         cloudRt_.reset(rhi_->newTextureRenderTarget(QRhiTextureRenderTargetDescription(QRhiColorAttachment(cloud_.get()))));
         cloudRp_.reset(cloudRt_->newCompatibleRenderPassDescriptor());
@@ -1168,7 +1204,7 @@ void Phoenix::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double
     for (size_t i = 0; i < statue_.size(); ++i) {
         const auto& key = statue_[i].key;
         double until = key.empty() ? 0 : key.back()[0];
-        for (const Volume& v : volumes_) if (QLatin1String(Sculpt::name(v.which)) == statue_[i].name) until = std::max(until, path3D[v.which].crossing); // a real cloud goes on until we have passed it: it leaves the picture by itself
+        for (const Volume& v : volumes_) if (QLatin1String(Sculpt::name(v.which)) == statue_[i].name) until = std::max(until, v.until); // a real cloud goes on until we have passed the last of it: it leaves the picture by itself
         if (key.size() < 2 || t < key.front()[0] || t >= until) continue;
         size_t j = 0;
         while (j + 2 < key.size() && key[j + 1][0] <= t) ++j;
@@ -1197,28 +1233,26 @@ void Phoenix::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, double
         for (Volume& v2 : volumes_) if (v2.which == shown) {
             v2.on = 1;
             const float* to = Sculpt::lights(shown); const float* g = kVolume[shown];
-            float d[36 + (kMarks + 3) * 4] = {};
-            path3D[shown].centre(t, d);
-            put4(d + 4, sstep(0, .43, t - key.front()[0]) * sstep(.02, .11, path3D[shown].crossing - t), v2.look[3], 0, shown);
+            float d[48] = {};
+            flown(shown).centre(t, d);
+            double c[3], grow, light = 0; v2.stood(c, &grow);
+            const double speed = grow * kFocal / (.405 * path3D[shown].scale);
+            for (const Near& e : kNear) if (e.which == shown) {
+                for (int m = 0; m < 3; ++m) d[m] = float(e.grow * double(d[m]) - (m == 0 ? e.dx : m == 1 ? e.dy : 0)); // in its own lengths
+                const double a = path3D[shown].crossing - e.from, b = path3D[shown].crossing - e.to, now = std::max(path3D[shown].crossing - t, .05), way = std::clamp((1 / now - 1 / a) / (1 / b - 1 / a), 0., 1.);
+                light = way * way * (3 - 2 * way); if (e.late) light = 1 - light; // how much of the other time's light
+            }
+            put4(d + 4, sstep(0, .43, t - key.front()[0]), 1, 0, shown);
             put4(d + 8, v2.lo[0], v2.lo[1], v2.lo[2], v2.cell);
             put4(d + 12, v2.hi[0], v2.hi[1], v2.hi[2], 1 / (kFocal * k * double(cloud_->pixelSize().width()) / W));
             put4(d + 16, v2.look[0], v2.look[1], v2.look[2] * g[2], g[3]);
             put4(d + 20, to[0], to[1], to[2], g[0]);
             put4(d + 24, to[3], to[4], to[5], g[1]);
-            float ref[4];
-            path3D[shown].centre(v2.when, ref);
-            put4(d + 28, -ref[0], -ref[1], ref[2], v2.aspect);
-            put4(d + 32, v2.high, 0, 1, 0);
-            for (const Near& e : kNear) if (e.which == shown) {
-                for (int i : {0, 28}) { const double side = i ? 1 : -1; d[i] = float(e.grow * double(d[i]) + side * e.dx); d[i + 1] = float(e.grow * double(d[i + 1]) + side * e.dy); d[i + 2] = float(e.grow * double(d[i + 2])); } // in its own lengths
-                d[6] = float(e.dx); d[33] = 1; d[34] = float(e.grow); d[35] = float(e.dy);
-                d[36 + kMarks * 4 + 3] = float(bend(e, v2.tall, t, d + 36)); // how much of the other time's light
-                if (e.late) d[36 + kMarks * 4 + 3] = 1 - d[36 + kMarks * 4 + 3];
-                float* room = d + 36 + (kMarks + 2) * 4; put4(room, 1e3, 1e3, -1e3, -1e3);
-                for (int m = 0; m < e.marks; ++m) for (int c = 0; c < 2; ++c) { room[c] = std::min(room[c], d[36 + m * 4 + c]); room[c + 2] = std::max(room[c + 2], d[36 + m * 4 + c]); }
-                const float more = float(e.grow) * (path3D[shown].crossing - t < 1.6 ? 1e3f : .34f); // close by its depth shifts it farther than its places say
-                for (int c = 0; c < 2; ++c) { room[c] -= more; room[c + 2] += more; }
-            }
+            put4(d + 28, c[0], c[1], c[2], v2.aspect);
+            put4(d + 32, v2.high, 0, 0, 0);
+            put4(d + 36, v2.all[0], v2.all[1], v2.all[2], 0);
+            put4(d + 40, v2.all[3], v2.all[4], v2.all[5], 0);
+            put4(d + 44, 0, speed, light, 0);
             u->updateDynamicBuffer(v2.u.get(), 0, sizeof d, d);
         }
         for (Turning& s : turns_) if (s.d.which == shown && s.ready) {

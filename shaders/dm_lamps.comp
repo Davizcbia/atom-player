@@ -8,9 +8,9 @@ layout(local_size_x = 256) in;
 #define GRAIN
 #include "dm.glsl"
 const float G0 = -4.3, END = -50.; const float LZ[5] = float[5](11., 17.5, 25., 33.5, 43.);
-vec3 cold() { return mix(vec3(.05, .13, 1.1), u.tone[0].rgb, smoothstep(.25, .75, u.tone[0].z)); }
-bool own1() { return u.tone[0].z > .5; }
-vec3 warm() { return mix(mix(u.tone[0].rgb, u.tone[1].rgb, .45), u.tone[1].rgb, smoothstep(.25, .75, u.tone[0].z)); }
+vec3 cold() { return mix(vec3(.05, .13, 1.1), u.tone[0].rgb, 1.); }
+bool own1() { return true; }
+vec3 warm() { return mix(mix(u.tone[0].rgb, u.tone[1].rgb, .45), u.tone[1].rgb, 1.); }
 vec3 pale(vec4 h) { return u.tone[3].rgb * (.75 + .3 * h.x) + vec3(-.05, .06, .10) * h.y; }
 float lampAt(vec3 p, vec4 a, vec4 b) { float s = 0.; for (int k = 0; k < 5; k++) { float L = k < 4 ? a[k] : b.x; float si = sign(p.x), an = u.fx[5].y * sin(u.fx[5].z + float(k) * .95 + si * .6) * si + u.fx[5].w * si; vec3 d = p - vec3(si * 5., 6.2, -LZ[k]); d.x += d.y * an; s += L * exp(-dot(d.xz, d.xz) / (3. + .25 * d.y * d.y)); } return s; }
 bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
@@ -35,5 +35,5 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 1.) p0 = p; else if (went > (k.kind == 10u ? .035 : .2)) p0 = mix(p, p0, (k.kind == 10u ? .035 : .2) / went); grain(p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind == 10u || k.kind == 14u);
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; float went = length(p - p0); if (went > 1.) p0 = p; else if (went > (k.kind == 10u ? .035 : .2)) p0 = mix(p, p0, (k.kind == 10u ? .035 : .2) / went); dust(i, k.kind == 0u || k.kind == 12u, p0, p, R, max(c, 0.) * u.more.w, h.w, k.kind == 10u || k.kind == 14u);
 }

@@ -38,6 +38,7 @@ struct CoverData {
     int front = 0;          // how many make the picture itself
     float area = 4;         // of the picture, in the scene's units
     QVector3D palette[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}; // its most telling colours (linear, full strength)
+    float colourful = 1;    // how much colour there is in it at all: 0 a grey one (the palette makes strong colours even of a breath of one)
     bool mark = false;      // the program's own mark: a light wind goes on over its loose ends
     int world = 0;          // the first so many particles are code 5; kind 1.25: while no world is built, they are the rest of the cover, exactly as it is
     float plain = 1;        // how bright the subject is in the whole cover, against how it is lit when it stands alone
