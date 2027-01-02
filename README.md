@@ -34,7 +34,7 @@ The download is still 0.2.1. If you build the app yourself, you also get:
 | ![Planets round the name](docs/images/planets.webp) | ![The round door](docs/images/portal.webp) |
 | ![Opening the side panel](docs/images/panel-open.webp) | ![Choosing a scene](docs/images/panel-choose.webp) |
 
-- **15 new places in 13 scenes,** modelled on what the screen of the Sphere showed at live shows: gates and halls, pillars, a sunken land, planets, a wall of fire. The artist's logo or name, or the person on the cover, stands in them. When several artists made the song, they take turns.
+- **15 new places in 13 scenes,** modelled on what the screen of the Sphere showed at live shows: gates and halls, pillars, a sunken land, planets, a wall of fire. The artist's logo or name, or the person on the cover, stands in them. When several artists made the song, they take turns. The name that turns into lightning stands in a storm over wet ground, and meteors shed burning trails over the sunken land.
 - **41 scenes in the list.** Six older ones that looked much like another were merged into it, and the aurora now belongs to the first easter egg alone.
 - **A new side panel.** No box any more: all 41 scenes are beams of light that come in from the left edge, in the colours of the cover. Point at one and it throws its scene into the air, moving to the beat of your song; click and that picture fills the window. Opening the panel draws the left of the picture into the beams. The names stand still, so you can read them.
 - **No keys for single scenes.** Use the side panel: the mouse, the wheel, or `↑` `↓` and `Enter`; a right click leaves a scene out.
@@ -153,7 +153,7 @@ Atom Player 是一个 Windows 小程序，适合放在副屏、电视或者桌�
 
 下载包还是 0.2.1。自己从源码编译的话，还会有这些（动图见上面英文部分）：
 
-- **15 处新的地方，分在 13 个场景里**，参考了 Sphere 现场大屏上的画面：大门和长廊、石柱、陨石谷、星球、火墙等。里面放的是当前歌手的 logo 或名字，或者封面上的人；合作的歌，几位歌手会轮流出现。
+- **15 处新的地方，分在 13 个场景里**，参考了 Sphere 现场大屏上的画面：大门和长廊、石柱、陨石谷、星球、火墙等。里面放的是当前歌手的 logo 或名字，或者封面上的人；合作的歌，几位歌手会轮流出现。会长出闪电的名字站在暴风雨和湿地面之间，陨石谷上空的流星拖着一路燃烧的碎屑。
 - **列表里一共 41 个场景**：六个和别的场景很像的老场景合并掉了，极光只留在第一个彩蛋里。
 - **全新的侧边栏**：没有面板了，41 个场景是从屏幕左边射进来的 41 道光，颜色跟着封面。指到哪道光，它就把那个场景投到空中，画面踩着你这首歌的拍子动；点一下，画面冲满整个窗口。打开侧边栏时，画面左边会被吸进这些光里。名字站着不动，方便看。
 - **去掉了一个场景一个按键**：在侧边栏里选，可以用鼠标、滚轮，或者 `↑` `↓` 加 `Enter`；右键可以让一个场景不再自动出现。

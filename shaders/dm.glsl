@@ -81,6 +81,7 @@ void grain(vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides)
 }
 float fling(float t, float up, float back) { return t <= 0. ? 0. : smoothstep(0., up, t) * exp(-max(t - up, 0.) / back); }
 float thrown(float ago, float late) { return u.beat.z * fling(u.beat.y - ago - late, u.beat2.z, u.beat2.w) + u.beat2.y * fling(u.beat2.x - ago - late, u.beat2.z, u.beat2.w); } // how far out it is just now, or so long ago
+float fling_ = 1.; // how much a drum throws this grain about by itself; 0 for what is one thing (a stone, a comet, a bolt): a place that has a movement of its own for the beat asks for less
 float whole_ = 1.; // below 1 while this grain belongs to a name that goes, or comes
 // What was one coarse grain is three fine ones, close to where it lay and a few of them further off: most of them faint, now and then a bright point.
 void dust(uint i, bool line, vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides) // line: of a name or a mark; these stay as fine and as sharp as they were drawn
@@ -89,7 +90,7 @@ void dust(uint i, bool line, vec3 p0, vec3 p, float R, vec3 I, float chance, boo
     // Every drum throws the dust outwards from what stands in the middle, those further away a moment later; it comes back until the next. Most of it goes a little way, some of it far, so that
     // a line stays a line and sheds sparks. As far on the picture near by as far away. (In the recordings the grains hardly feel the beat; here one is meant to see that they do.)
     vec3 from = p - vec3(0., -.6, -u.beat.w); float far = length(from * vec3(1., 1., .55)) + .01, late = min(far / 250., .06), now = thrown(0., late), was = thrown(u.size.w, late); vec4 own1 = rnd(i, 211u);
-    float much = .30 * clamp(-p.z / 14., .25, 2.4) * (line ? .16 : .40 + 2.3 * own1.x * own1.x * own1.x * own1.x) * smoothstep(.2, 2.5, far); vec3 to = normalize(from * vec3(1., 1., .22) / (length(from * vec3(1., 1., .22)) + .01) /* aside, hardly at us: there they would grow coarse */ + (line ? vec3(0.) : (own1.yzw - .5) * vec3(.9, .9, .5) + .35 * vec3(-from.y, from.x, 0.) / far));
+    float much = .30 * clamp(-p.z / 14., .25, 2.4) * (line ? .16 : .40 + 2.3 * own1.x * own1.x * own1.x * own1.x) * smoothstep(.2, 2.5, far) * fling_; vec3 to = normalize(from * vec3(1., 1., .22) / (length(from * vec3(1., 1., .22)) + .01) /* aside, hardly at us: there they would grow coarse */ + (line ? vec3(0.) : (own1.yzw - .5) * vec3(.9, .9, .5) + .35 * vec3(-from.y, from.x, 0.) / far));
     p += to * much * now; p0 += to * much * was; I *= .96 + .10 * min(now, 1.5); if (!line && u.hats.x > .01 && fract(own1.w * 41.7 + floor(u.more.x * 9.) * .381) < .05) I *= 1. + 4.5 * u.hats.x; /* others each time */ if (line) { grain(p0, p, R * .80, I * .95, chance, hides); return; } R *= 1. + .07 * min(now, 1.3); // (light goes with the square of it: more would be a flash)
     for (int n = 0; n < 3; n++) { vec4 g = rnd(i * 3u + uint(n), 131u); vec3 o = (g.xyz - .5) * R * (2.0 + 13. * g.w * g.w * g.w) * vec3(1., 1., .8); float own = fract(g.w * 71.3 + g.x * 9.7); grain(p0 + o, p + o, R * (.44 + .26 * own * own), I * (.46 + 1.7 * own * own * own * own), fract(chance + .618 * float(n)), hides); }
 }

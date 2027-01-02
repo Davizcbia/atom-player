@@ -56,6 +56,8 @@ private:
     float swells_ = 0, steady_ = 0, strong_ = 1, parts_[3] = {1, 1, 1}, pale_ = 0;
     struct Was { double t; float grain, pale; }; std::array<Was, 32> was_late_{}; int late_ = 0;
     double strokeAge_ = 9; float stroke_ = 0; // the last beat: how long ago, how hard
+    struct Stroke { double age = 99; float x = 0, y = 0, hard = 0; int id = 0; } stroke1_[3]; int strokeAt_ = 0; // lightning inside the clouds behind the name
+    struct Shock { float far = 99, hard = 0; } shock_[4]; int shockAt_ = 0; // waves that run outwards, one for each drum; none of them is broken off by the next
     bool grown_ = false; // it came with a drop: all of it is there at once, nothing grows first
     double passFor_ = 0, passAt_ = 0; float dive_ = 0; // going over into the scene's other place: how long that takes, since when, how far we fly into the old one meanwhile
     float veil_ = 1, push_ = 0, eye_ = 0, tint_[3] = {1, .97f, 1};

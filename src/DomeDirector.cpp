@@ -270,7 +270,9 @@ void DomeDirector::bolt(const Moment& m)
     const double dt = m.dt; DomeShot& s = shot; const float *R = s.tone[0], *O = s.tone[1]; (void)O;
     if (breaks(m, 32)) { big_ = 1; clock_[2] = 0; }
     clock_[2] += dt; if (big_ && (clock_[2] > 9 || (clock_[2] > 5 && calm_ > 2))) { big_ = 0; age_ = std::max(age_, 20.0); }
-    if (struck_) { const float w = .7f + .5f * m.hit; a_[0].hit(w); if (beats_ % 4 == 0 || m.snare > 0) a_[1].hit(w); }
+    if (struck_) { const float w = .7f + .5f * m.hit; a_[0].hit(w); if (beats_ % 4 == 0 || m.snare > 0) a_[1].hit(w);
+        if (stroke1_[strokeAt_].age > (full_ > .5f ? .30 : .55)) { const float side = strokeAt_ & 1 ? 1.f : -1.f; const int id = stroke1_[strokeAt_].id + 1; strokeAt_ = (strokeAt_ + 1) % 3; stroke1_[strokeAt_] = {0, side * (dice(31) > .5f ? 1.f : -1.f) * (.10f + .52f * dice(32)), .07f + .24f * dice(33), (.35f + .65f * m.hit) * (.25f + .75f * full_), id}; } } // each drum lights up another part of the clouds
+    for (Stroke& q : stroke1_) q.age += dt;
     const float grow = flash(a_[0], dt, m.gentle ? .4f : .05f, m.gentle ? .3f : .10f, m.gentle ? 1.6f : .55f, .20f), white = flash(a_[1], dt, .03f, .12f, .35f, 0) * (mild_ ? .45f : 1.f);
     const double calmReach = .06 + .10 * (.5 + .5 * std::sin(t_ * .5)), reach = calmReach + (.25 + .75 * grow) * full_ * 1.05 + 1.3 * build_ * build_; v_[0] = to(v_[0], reach, dt, reach > v_[0] ? .06 : .30);
     clock_[0] += go_ * (.6 + 1.1 * full_ + 1.5 * build_); clock_[4] += go_ * (1 + 1.5 * full_);
@@ -278,7 +280,9 @@ void DomeDirector::bolt(const Moment& m)
     const double on = v_[2] * (1 - hush_) * std::min(1.0, age_ / .8), hot = std::clamp(std::max(double(white) * full_ * .85, soft(.45, .95, build_)), 0.0, 1.0);
     set(s.fx[0], on, .75 + .45 * full_ + .35 * grow, clock_[0], hot); set(s.fx[1], big_ ? v_[0] : v_[0], 1, v_[1] * (1 - hush_), std::min(clock_[2], 60.0));
     if (!big_ && v_[1] < .02f) s.fx[1][3] = 0;
-    set(s.fx[2], v_[3] * (1 - .7 * hush_) * (.45 + .5 * full_), clock_[4] , std::clamp(1 - .8 * (full_ > .5f && !big_ ? 1.0 : 0.0), 0.0, 1.0), 1 + .9 * std::exp(-age_ / 5.0)); set(s.fx[3], (.35 + .5 * grow * full_) * on, 0, 0, 0);
+    set(s.fx[2], v_[3] * (1 - .7 * hush_) * (.45 + .5 * full_), clock_[4] , std::clamp(1 - .8 * (full_ > .5f && !big_ ? 1.0 : 0.0), 0.0, 1.0), 1 + .9 * std::exp(-age_ / 5.0)); clock_[3] += dt * (1 + .6 * full_); set(s.fx[3], (.35 + .5 * grow * full_) * on, clock_[3], (.20 + .10 * std::sin(t_ * .23) + .16 * full_ + .25 * build_ * build_) * (1 - .9 * hush_) * std::min(1.0, age_ / 1.5), (1 - .85 * hush_) * std::min(1.0, age_ / 1.5));
+    for (int k = 0; k < 3; ++k) { const Stroke& q = stroke1_[k]; const double rise = mild_ ? .07 : .025, a = q.age, fall = m.gentle ? .9 : mild_ ? .42 : .26, lit1 = (a < rise ? a / rise : std::exp(-(a - rise) / fall) + .30 * std::exp(-std::pow((a - rise - .20) / .05, 2))) * q.hard * (mild_ ? .62 : 1) * (1 - hush_); set(s.fx[4 + k], q.x, q.y, lit1, q.id);
+        set(s.lamp[4 + k], 960 + 1371 * q.x, 540 - 1371 * q.y, 430, .8); for (int c = 0; c < 3; ++c) s.glow[4 + k][c] = float(.045 * lit1 * (.35 * R[c] + .45 * O[c] + .30)); s.glow[4 + k][3] = 1.4f; }
     const double lit = on * (.35 + .8 * grow * full_ + .8 * hot); set(s.lamp[0], 960, 560, 640, .55); for (int c = 0; c < 3; ++c) s.glow[0][c] = float(.045 * lit * (R[c] * (1 - .7 * hot) + .25 * O[c] + hot)); s.glow[0][3] = 1.5f;
     for (int k = 0; k < 2; ++k) { const double q = v_[1] * std::exp(-clock_[2] * .35) * (.8 + .4 * grow); set(s.lamp[1 + k], k ? 1900 : 20, 660, 620, .55); set(s.glow[1 + k], .13 * q, .075 * q, .055 * q, 1.2); } set(s.lamp[3], 960, 600, 1100, .8); set(s.glow[3], .016 * v_[1], .011 * v_[1], .012 * v_[1], 1.5);
     push_ = to(push_, 0, dt, .16); if (struck_) push_ += kPush * .06f * m.hit; s.eye[2] = float(-push_ - .9 * build_ * build_ + .4 * std::sin(age_ * .1)); s.eye[0] = float(.4 * std::sin(age_ * .12)); s.eye[1] = float(.15 * std::sin(age_ * .17)); s.bloom = float(.11 + .05 * hot);
@@ -366,17 +370,20 @@ void DomeDirector::gates(const Moment& m)
 void DomeDirector::crater(const Moment& m)
 {
     const double dt = m.dt; DomeShot& s = shot; const float *R = s.tone[0], *O = s.tone[1]; s.horizon = 640; const float up = m.gentle ? .4f : .035f, stay = m.gentle ? .4f : .12f, down = m.gentle ? 1.6f : .34f;
-    if (breaks(m, 32)) { big_ = 1; clock_[2] = 0; v_[6] = m.dropped ? 1.f : .4f; v_[5] = 1; clock_[5] = .02; }
+    if (breaks(m, 32)) { big_ = 1; clock_[2] = 0; v_[6] = m.dropped ? 1.f : .4f; if (clock_[5] <= 0) clock_[5] = .02; }
     clock_[2] += dt; if (big_ && (clock_[2] > 26 || (clock_[2] > 9 && calm_ > 3))) big_ = 0;
-    if (struck_) { const float w = .75f + .45f * m.hit; a_[0].hit(w); if (full_ > .4f || beats_ % 2 == 0) { clock_[4] = 0; v_[7] = w; } if (beats_ % 4 == 0) a_[1].hit(w); if (full_ > .5f ? beats_ % 4 == 0 : beats_ % 8 == 0) v_[5] = v_[5] > .5f ? 0.f : 1.f; if (big_ && beats_ % 8 == 0) clock_[5] = .02; }
+    if (struck_) { const float w = .75f + .45f * m.hit; a_[0].hit(w); if (beats_ % 4 == 0) a_[1].hit(w); if (beats_ % 32 == 0) v_[5] = v_[5] > .5f ? 0.f : 1.f;
+        const float since = shock_[shockAt_].far / 17, hard = (.40f + .60f * m.hit) * (.40f + .60f * full_) * (m.kick > 0 || m.snare <= 0 ? 1.f : .60f) * std::clamp(since / .34f, .25f, 1.f); shockAt_ = (shockAt_ + 1) % 4; shock_[shockAt_] = {0, hard}; } // in a roll many weak ones, not one great shaking
     const float beat = flash(a_[0], dt, up, stay, down), bar = flash(a_[1], dt, .05f, .3f, 1.2f); const double on = 1 - hush_, in = std::min(1.0, age_ / 2.5);
-    clock_[4] += dt * (m.gentle ? 9 : 26); if (clock_[5] > 0) { clock_[5] += dt * 17; if (clock_[5] > 60) clock_[5] = 0; }
-    v_[1] = to(v_[1], v_[5] > .5f && full_ > .25f ? 1 : 0, dt, m.gentle ? 1.0 : .12); v_[2] = to(v_[2], big_ ? 1 : 0, dt, big_ ? .1 : 1.4); v_[3] = to(v_[3], build_ > .3f && !big_ ? 1 : 0, dt, .8); v_[4] = to(v_[4], big_ && clock_[2] < 10 ? 1 : 0, dt, big_ ? .25 : 2.5); v_[6] = to(v_[6], 0, dt, .9);
-    clock_[0] += go_ * (1 + 1.3 * full_ + 1.2 * build_); clock_[1] += go_ * (1 + 1.2 * full_); clock_[3] += go_ * (1 + 1.4 * full_ + 1.2 * v_[2]);
-    set(s.fx[0], (.55 + .25 * bar + .30 * beat * full_ + .35 * build_) * (1 - .9 * hush_) * in, 1 + .9 * v_[2] - .35 * build_, clock_[0], v_[3]);
-    set(s.fx[1], (.30 + .45 * full_ + .55 * beat * (.3 + .7 * full_) + .4 * v_[2]) * on * in, v_[1], clock_[4], v_[7] * std::exp(-clock_[4] / 16) * (.25 + .75 * full_) * on);
+    for (Shock& q : shock_) q.far += float(dt) * (m.gentle ? 8 : 17);
+    if (clock_[5] > 0) { clock_[5] += dt * 17; if (clock_[5] > 60) clock_[5] = 0; }
+    v_[1] = to(v_[1], v_[5] > .5f && full_ > .25f ? 1 : 0, dt, 1.6); v_[2] = to(v_[2], big_ ? 1 : 0, dt, big_ ? .1 : 1.4); v_[3] = to(v_[3], build_ > .3f && !big_ ? 1 : 0, dt, .8); v_[4] = to(v_[4], big_ && clock_[2] < 10 ? 1 : 0, dt, big_ ? .25 : 2.5); v_[6] = to(v_[6], 0, dt, .9);
+    clock_[0] += dt * (1 + 1.1 * full_ + 1.2 * build_); clock_[1] += dt * (1 + .8 * full_); clock_[3] += dt * (.85 + .30 * full_ + .25 * v_[2]); // at an even pace: what goes with the drum is the wave
+    for (int k = 0; k < 4; ++k) { s.fx[5][k] = shock_[k].far; s.fx[6][k] = float(shock_[k].hard * soft(0, .9, shock_[k].far) * std::exp(-shock_[k].far / 15) * soft(44, 30, shock_[k].far) * on); }
+    set(s.fx[0], (.62 + .20 * bar + .35 * build_) * (1 - .9 * hush_) * in, 1 + .9 * v_[2] - .35 * build_, clock_[0], v_[3]);
+    set(s.fx[1], (.34 + .50 * full_ + .18 * beat * full_ + .35 * v_[2]) * on * in, v_[1], 0, 0);
     set(s.fx[2], (.03 + .30 * beat * full_ + .45 * beat * v_[2]) * on * in * (1 - .5 * build_), (.02 + .06 * full_ + .85 * v_[2]) * on * in * (1 - .8 * build_), v_[1] * .9, clock_[1]);
-    set(s.fx[3], (.65 + .45 * beat) * on * in, v_[4] * .9 + v_[6] * .6, (.15 + .55 * full_ + .7 * v_[2]) * on, clock_[3]); set(s.fx[4], (.35 + .5 * full_) * on * in, clock_[1], v_[6] * v_[6] * .5, clock_[5]);
+    set(s.fx[3], (.80 + .12 * beat) * on * in, v_[6] * .45, (.15 + .55 * full_ + .7 * v_[2]) * on, clock_[3]); set(s.fx[4], (.35 + .5 * full_) * on * in, clock_[1], v_[6] * v_[6] * .5, clock_[5]);
     constexpr bool own = true; const float cold[3] = {own ? R[0] : .17f, own ? R[1] : .115f, own ? R[2] : 1.05f}; set(s.lamp[0], 960, 380, 150, 3.4); for (int c = 0; c < 3; ++c) s.glow[0][c] = float(.085 * s.fx[0][0] * cold[c]); s.glow[0][3] = 1.3f;
     set(s.lamp[1], 960, 800, 420, .30); for (int c = 0; c < 3; ++c) s.glow[1][c] = float(.10 * s.fx[1][0] * (.6 * O[c] + .4 * (own ? O[c] : R[c]))); s.glow[1][3] = 1.4f; set(s.lamp[2], 960, 660, 1200, .7); for (int c = 0; c < 3; ++c) s.glow[2][c] = float(.022 * s.fx[1][0] * ((1 - .7 * v_[1]) * cold[c] + .8 * v_[1] * O[c])); s.glow[2][3] = 1.6f;
     const double want = big_ ? 1.6 - 3.2 * soft(0, 26, clock_[2]) : 2.2 - 4.6 * soft(0, 45, age_); eye_ = age_ < .05 ? float(want) : to(eye_, want, dt, 1.4); push_ = to(push_, 0, dt, .16); if (struck_) push_ += kPush * .06f * m.hit;

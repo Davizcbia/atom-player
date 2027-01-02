@@ -489,6 +489,8 @@ Logo buildLogo(const QImage& picture)
     float most = 0;
     std::vector<float> light(N, 1.f);
     for (int i = 0; i < N; ++i) if (m[i]) { const uchar* p = img.constScanLine(i / W) + i % W * 4; light[i] = std::max({p[0], p[1], p[2]}) / 255.f; most = std::max(most, light[i]); }
+    // A black one is black all over; a few pale points along its edge do not make it a picture with light and dark (two black triangles once were ten dots).
+    { std::vector<float> lit; for (int i = 0; i < N; ++i) if (m[i]) lit.push_back(light[i]); if (!lit.empty()) { const auto at = lit.begin() + std::ptrdiff_t(lit.size() * 95 / 100); std::nth_element(lit.begin(), at, lit.end()); if (*at <= 0.15f) most = 0; } }
     if (most > 0.15f) for (float& v : light) v = std::min(1.f, 0.06f + v / most); // dark parts of it stay dark; a black one is filled evenly
     else std::fill(light.begin(), light.end(), 1.f);
     const std::vector<uchar> lines = innerLines(img, m);

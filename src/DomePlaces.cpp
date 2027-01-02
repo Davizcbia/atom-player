@@ -270,7 +270,7 @@ void crater(Dome::Place& o)
     // blades that sweep out of the middle to both sides, as in Dab The Sky's showing of this place (38:00): one line each along its crest, and a sheet of grains hanging from it
     for (int n = 0; n < 26; ++n) for (int k = 0; k < 3400; ++k) { const float side = n & 1 ? 1.f : -1.f, j = float(n / 2) * .64f, s = std::pow(m.r(), .75f), crest = m.r() < .45f ? 0.f : std::pow(m.r(), 2.f); const float x = side * (1.5f + (6.f + 1.35f * j) * s), y = -2.45f + (2.3f + .95f * j) * std::pow(s, 1.75f) - .06f * j - crest * (.5f + 1.1f * s), z = -20.6f + (j - 3.f) * 1.15f * (.25f + s) + crest * .8f; m.put(x + .02f * (m.r() - .5f), y, z, 16, crest > 0 ? .4f : (n / 2) % 2 ? .95f : 1.f, s); }
     for (int n = 0; n < 12; ++n) for (int k = 0; k < (n < 2 ? 15000 : 3600); ++k) { const float c = m.r() * 2 - 1, a = 6.2831853f * m.r(), s1 = std::sqrt(1 - c * c); m.put(s1 * std::cos(a), c, s1 * std::sin(a), 13, float(n) / 15, m.r()); }
-    for (int k = 0; k < 26000; ++k) m.put(0, 0, 0, 15, m.r(), m.r());
+    for (int k = 0; k < 120000; ++k) m.put(0, 0, 0, 15, m.r(), m.r());
     auto quad = [&](float x0, float y0, float x1, float y1, float z) { const auto v = [&](float u, float w) { return Dome::Vertex{x0 + (x1 - x0) * u, y0 + (y1 - y0) * w, -z, {0, 0, 0, 0}, u, w}; }; for (const auto& q : {v(0, 0), v(0, 1), v(1, 0), v(1, 0), v(0, 1), v(1, 1)}) o.solid.push_back(q); };
     quad(-.95f, -3.1f, .95f, -2.18f, 19.4f);
     { auto v = [&](float u, float w) { return Dome::Vertex{0, 0, -19.45f, {0, 1, .62f, -2.16f}, u, w}; }; for (const auto& q : {v(0, 0), v(0, 1), v(1, 0), v(1, 0), v(0, 1), v(1, 1)}) o.solid.push_back(q); }
@@ -411,6 +411,13 @@ void bolt(Dome::Place& o)
     for (int k = 0; k < 90000; ++k) m.put(0, 0, 0, 3, m.r(), m.r());
     for (int k = 0; k < 9000; ++k) m.put(0, 0, 0, 4, m.r(), m.r());
     for (int k = 0; k < 1100; ++k) m.put((m.r() + m.r() - 1) * 8.5f, .2f + (m.r() + m.r() - 1) * 3.6f, (m.r() - .5f) * 2, 5, m.r(), m.r());
+    // what it stands in (round 140; before that there was nothing round the name): a bank of storm clouds behind it, over the whole sky and out beyond a wide screen, and wet ground that carries the name upside down
+    { auto six = [&](const auto& v) { for (const auto& q : {v(0, 0), v(0, 1), v(1, 0), v(1, 0), v(0, 1), v(1, 1)}) o.solid.push_back(q); };
+      six([&](int u, int w) { return Dome::Vertex{(float(u) * 2 - 1) * 60, -2.9f + 32.f * float(w), -44.f, {56, 0, 0, 1}, float(u), float(w)}; });
+      six([&](int u, int w) { return Dome::Vertex{(float(u) * 2 - 1) * (w ? 62.f : 8.f), -2.9f, w ? -44.f : -2.f, {57, 0, 0, 1}, float(u), float(w)}; }); }
+    for (int k = 0; k < 110000; ++k) { const float z = 20 + 22 * std::pow(m.r(), 1.2f); m.put((m.r() * 2 - 1) * z * 1.02f, -3.2f + z * .62f * std::pow(m.r(), .85f), -z, 6, m.r(), m.r()); }
+    for (int k = 0; k < 60000; ++k) { const float z = 5.2f + 38 * std::pow(m.r(), 1.7f); m.put((m.r() * 2 - 1) * (z + 4) * .98f, 0, -z, 7, m.r(), m.r()); }
+    for (int k = 0; k < 26000; ++k) m.put(0, 0, 0, 8, m.r(), m.r()); // the strokes inside the clouds
 }
 }
 
@@ -501,6 +508,8 @@ Dome::Dress Dome::dress(const QImage& cover, const std::vector<float>& body, int
             const double cx = (double(x) + .5 - (side - c.width()) * .5 * n / side) / (double(c.width()) * n / side), cy = (double(y) + .5 - (side - c.height()) * .5 * n / side) / (double(c.height()) * n / side); if (cx < 0 || cy < 0 || cx >= 1 || cy >= 1) { l[x * 4 + 3] = 0; continue; }
             const float away = body[(size_t(std::clamp(int(cy * field), 0, field - 1)) * field + size_t(cx * field)) * 4]; const double a = std::clamp((.012 - double(away)) / .03, 0.0, 1.0); l[x * 4 + 3] = uchar(l[x * 4 + 3] * a); if (a > .5) { heavy += 1; sum += x; x0 = std::min(x0, double(x)); x1 = std::max(x1, double(x)); y0 = std::min(y0, double(y)); y1 = std::max(y1, double(y)); } } }
         whole = entire(sq, d.note, scrap);
+        // Where the cover's own edge cuts him off he fades, in the places that show him as a picture: a straight cut looks like a fault.
+        for (int y = 0; y < n; ++y) { uchar* l = sq.scanLine(y); for (int x = 0; x < n; ++x) { const double cx = (double(x) + .5 - (side - c.width()) * .5 * n / side) / (double(c.width()) * n / side), cy = (double(y) + .5 - (side - c.height()) * .5 * n / side) / (double(c.height()) * n / side), in = std::clamp(std::min({cx, 1 - cx, cy}) / .07, 0.0, 1.0); if (in < 1) l[x * 4 + 3] = uchar(l[x * 4 + 3] * in * in * (3 - 2 * in)); } }
         if (x1 > x0 + 30 && y1 > y0 + 30) { const double s = std::max(x1 - x0, y1 - y0) * 1.08, mid = (x0 + x1) / 2, mx = std::clamp(.4 * mid + .6 * sum / std::max(1.0, heavy), std::min(mid, x1 + 4 - s / 2), std::max(mid, x0 - 4 + s / 2)) /* where most of him is, not half way between an outstretched wing and the other side */, foot = y1 + 6; QImage near(n, n, QImage::Format_RGBA8888); near.fill(Qt::transparent); QPainter p(&near); p.setRenderHint(QPainter::SmoothPixmapTransform); p.drawImage(QRectF(0, 0, n, n), sq, QRectF(mx - s / 2, foot - s, s, s)); p.end(); sq = near; }
     }
     auto fitted = [&](const QImage& p, double room) { QImage o(n, n, QImage::Format_RGBA8888); o.fill(Qt::transparent); QImage w(p.size(), QImage::Format_RGBA8888); const QImage gray = p.convertToFormat(QImage::Format_Grayscale8); for (int y = 0; y < w.height(); ++y) for (int x = 0; x < w.width(); ++x) { const int v = gray.constScanLine(y)[x]; uchar* q = w.scanLine(y) + x * 4; q[0] = q[1] = q[2] = uchar(v); q[3] = uchar(std::min(255, v * 4)); }
