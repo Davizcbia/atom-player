@@ -12,6 +12,7 @@ layout(std140, binding = 0) uniform U {
     vec4 beat;     // how strong the beat is just now, seconds since it struck, how hard; how far away the middle of the place is
     vec4 gate;     // what of it is lit just now: the solid lights, their light in the air, the grains; how white the grains are
     vec4 beat2;    // the drum before the last: seconds since, how hard; how long the grains take to fly out, to come back
+    vec4 hats;     // how strong a hat is just now; how much of the place before is still to be seen, how far it comes at us meanwhile (dm_mix.frag); how much of the name, the mark and who stands there is together (0: all in dust, and others take their place)
 } u;
 const float F = 1371.;
 #define FIGURE vec2(.5, .5) // of the song's picture (binding 6): the upper left quarter who is in the doorway, the upper right who is the statue, the lower half the lettering
@@ -80,19 +81,21 @@ void grain(vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides)
 }
 float fling(float t, float up, float back) { return t <= 0. ? 0. : smoothstep(0., up, t) * exp(-max(t - up, 0.) / back); }
 float thrown(float ago, float late) { return u.beat.z * fling(u.beat.y - ago - late, u.beat2.z, u.beat2.w) + u.beat2.y * fling(u.beat2.x - ago - late, u.beat2.z, u.beat2.w); } // how far out it is just now, or so long ago
+float whole_ = 1.; // below 1 while this grain belongs to a name that goes, or comes
 // What was one coarse grain is three fine ones, close to where it lay and a few of them further off: most of them faint, now and then a bright point.
 void dust(uint i, bool line, vec3 p0, vec3 p, float R, vec3 I, float chance, bool hides) // line: of a name or a mark; these stay as fine and as sharp as they were drawn
 {
+    if (whole_ < .999) { float gone = 1. - whole_; vec4 r = rnd(i, 77u); vec3 o = ((r.xyz - .5) * vec3(1., 1., .6) + vec3(0., .25, 0.)) * gone * gone * (.05 + .17 * r.w * r.w) * max(-p.z, 4.); p += o; p0 += o; I *= whole_ * whole_ * (1. + .8 * gone); if (I.x + I.y + I.z < .002) return; } // it comes apart into dust, and the next one comes together out of it
     // Every drum throws the dust outwards from what stands in the middle, those further away a moment later; it comes back until the next. Most of it goes a little way, some of it far, so that
     // a line stays a line and sheds sparks. As far on the picture near by as far away. (In the recordings the grains hardly feel the beat; here one is meant to see that they do.)
     vec3 from = p - vec3(0., -.6, -u.beat.w); float far = length(from * vec3(1., 1., .55)) + .01, late = min(far / 250., .06), now = thrown(0., late), was = thrown(u.size.w, late); vec4 own1 = rnd(i, 211u);
     float much = .30 * clamp(-p.z / 14., .25, 2.4) * (line ? .16 : .40 + 2.3 * own1.x * own1.x * own1.x * own1.x) * smoothstep(.2, 2.5, far); vec3 to = normalize(from * vec3(1., 1., .22) / (length(from * vec3(1., 1., .22)) + .01) /* aside, hardly at us: there they would grow coarse */ + (line ? vec3(0.) : (own1.yzw - .5) * vec3(.9, .9, .5) + .35 * vec3(-from.y, from.x, 0.) / far));
-    p += to * much * now; p0 += to * much * was; I *= .96 + .10 * min(now, 1.5); if (line) { grain(p0, p, R * .80, I * .95, chance, hides); return; } R *= 1. + .07 * min(now, 1.3); // (light goes with the square of it: more would be a flash)
+    p += to * much * now; p0 += to * much * was; I *= .96 + .10 * min(now, 1.5); if (!line && u.hats.x > .01 && fract(own1.w * 41.7 + floor(u.more.x * 9.) * .381) < .05) I *= 1. + 4.5 * u.hats.x; /* others each time */ if (line) { grain(p0, p, R * .80, I * .95, chance, hides); return; } R *= 1. + .07 * min(now, 1.3); // (light goes with the square of it: more would be a flash)
     for (int n = 0; n < 3; n++) { vec4 g = rnd(i * 3u + uint(n), 131u); vec3 o = (g.xyz - .5) * R * (2.0 + 13. * g.w * g.w * g.w) * vec3(1., 1., .8); float own = fract(g.w * 71.3 + g.x * 9.7); grain(p0 + o, p + o, R * (.44 + .26 * own * own), I * (.46 + 1.7 * own * own * own * own), fract(chance + .618 * float(n)), hides); }
 }
 // The artist's name: letters one unit high round the origin -> along a line from a to b (their feet), as high as h of the 1080 rows there; bow: how far its middle rises
-struct Kind { vec3 p; uint kind; float tone, own; };
-Kind take(uint i) { vec4 g = home.g[i]; uint w = floatBitsToUint(g.w); return Kind(g.xyz, w >> 16u, float((w >> 8u) & 255u) / 255., float(w & 255u) / 255.); }
+struct Kind { vec3 p; uint kind; float tone, own; }; // (whole_ is set by take())
+Kind take(uint i) { vec4 g = home.g[i]; uint w = floatBitsToUint(g.w), q = w >> 16u; int at = int(u.tone[0].w + .5); if (i + 98304u >= uint(u.size.z) || ((q == 8u || q == 12u) && (at == 2 || at == 6 || at == 7 || at == 10))) whole_ = u.hats.w; /* of the song: its name, its mark */ return Kind(g.xyz, w >> 16u, float((w >> 8u) & 255u) / 255., float(w & 255u) / 255.); }
 // Whether the lettering covers this place: x from its middle, y from its foot, its height 1
 float written(vec2 l) { float A = max(u.more.z, .1), high = min(.48, .98 / A); if (abs(l.x) > A * .5 || l.y < 0. || l.y > 1.) return 0.; return textureLod(cover, vec2(.5 + l.x * high, .75 + (.5 - l.y) * high), 0.).x; }
 #endif

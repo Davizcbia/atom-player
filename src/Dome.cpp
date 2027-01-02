@@ -1,5 +1,6 @@
 #include "Dome.h"
 #include "Probe.h"
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFloat16>
 #include <algorithm>
@@ -11,7 +12,7 @@
 namespace {
 constexpr float F = 1371.f;
 constexpr int kField = 64;
-constexpr int kNumbers = 32 + 4 + 4 + 64 + 16 + 32 + 32 + 4 + 4 + 4 + 4; // dm.glsl, U
+constexpr int kNumbers = 32 + 4 + 4 + 64 + 16 + 32 + 32 + 4 + 4 + 4 + 4 + 4; // dm.glsl, U
 QShader shader(const char* name)
 {
     QFile f(QStringLiteral(":/shaders/%1.qsb").arg(QLatin1String(name)));
@@ -94,12 +95,15 @@ void Dome::step(QRhiResourceUpdateBatch*& u)
         if (sent_[i] >= all && field_) { there_[i] = true; got_[i] = {}; }
         else if (sent_[i] >= all) left = 0;
     }
-    if (newDress_ && dress_.many > 0) { // one place with every picture, the one that is seen first
+    // What is seen of the song before goes first (whole_), then the next takes its place: the picture with one picture of ours, the grains with the one after it.
+    if (unseen_ < 9) ++unseen_;
+    if (newDress_ && dress_.many > 0 && (!worn1_ || unseen_ > 2 || whole_ <= 0 || dressing_ != 0)) { // one place with every picture, the one that is seen first
         bool all = true; for (int k = 1; k < DomeShot::Many; ++k) all = all && home_[size_t(k)];
         if (all) {
-            auto dressed = [&](int k) { batch()->uploadStaticBuffer(home_[size_t(k)].get(), quint32(grainsOf_[size_t(k)]) * 16, kName * 16, k == DomeShot::Giant || k == DomeShot::Pillars || k == DomeShot::Crater || k == DomeShot::Silk || k == DomeShot::Lamps || k == DomeShot::Neon || k == DomeShot::Nave || k == DomeShot::Fire ? dress_.statue.data() : dress_.name.data()); };
-            if (dressing_ == 0) { first_ = was_ > 0 ? was_ : 1; batch()->uploadTexture(cover_.get(), dress_.cover); batch()->generateMips(cover_.get()); dressed(first_); worn_ = {dress_.wide, dress_.high, dress_.foot, float(dress_.shows) + (dress_.sign ? .25f : 0.f)}; dressing_ = 1; }
-            else { if (dressing_ == first_) ++dressing_; if (dressing_ < DomeShot::Many) dressed(dressing_++); }
+            auto dressed = [&](int k) { batch()->uploadStaticBuffer(home_[size_t(k)].get(), quint32(grainsOf_[size_t(k)]) * 16, kName * 16, k == DomeShot::Giant || k == DomeShot::Pillars || k == DomeShot::Crater || k == DomeShot::Silk || k == DomeShot::Lamps || k == DomeShot::Neon || k == DomeShot::Nave || k == DomeShot::Fire || k == DomeShot::Gates || k == DomeShot::Cocoon ? dress_.statue.data() : dress_.name.data()); };
+            if (dressing_ == 0) { first_ = was_ > 0 ? was_ : 1; batch()->uploadTexture(cover_.get(), dress_.cover); batch()->generateMips(cover_.get()); dressing_ = -2; }
+            if (dressing_ < 0 && (waits || !worn1_ || ++dressing_ == 0)) { worn1_ = true; dressed(first_); worn_ = {dress_.wide, dress_.high, dress_.foot, float(dress_.shows) + (dress_.sign ? .25f : 0.f)}; dressing_ = 1; }
+            else if (dressing_ > 0) { if (dressing_ == first_) ++dressing_; if (dressing_ < DomeShot::Many) dressed(dressing_++); }
             if (waits) for (; dressing_ < DomeShot::Many; ++dressing_) if (dressing_ != first_) dressed(dressing_);
             if (dressing_ >= DomeShot::Many) { newDress_ = false; dressing_ = 0; }
         }
@@ -109,7 +113,7 @@ void Dome::step(QRhiResourceUpdateBatch*& u)
 // What takes a moment the first time - the pictures it draws into, the shaders - is made ready while none of them is seen, one thing at a time.
 void Dome::warm()
 {
-    if (waits || !all() || inner_.isEmpty() || !error.isEmpty() || warm_ >= DomeShot::Many || ++still_ < 200 || still_ % 40) return;
+    if (resting_ || waits || !all() || inner_.isEmpty() || !error.isEmpty() || warm_ >= DomeShot::Many || ++still_ < 200 || still_ % 40) return;
     if (!hdrRt_) { make(); return; }
     if (++warm_ < DomeShot::Many && !srb_[size_t(warm_)] && !bindPlace(warm_)) srb_[size_t(warm_)].reset();
 }
@@ -125,8 +129,29 @@ bool Dome::bindPlace(int which)
     return true;
 }
 
+// Two hundred to four hundred megabytes that only these places need: given back when none of them was seen for two minutes, and made again (about as long as one picture) when one comes.
+void Dome::rest(double dt)
+{
+    idleFor_ += dt;
+    if (waits || idleFor_ < (qEnvironmentVariableIsSet("ATOM_MEMORY") ? 3 : 120) || !hdrRt_ || warm_ < DomeShot::Many) return;
+    for (auto& s : srb_) s.reset();
+    solidSrb_.reset(); sumSrb_.reset(); mixSrb_.reset(); finalSrb_.reset(); downSrb_.clear(); upSrb_.clear(); mipRt_.clear(); mip_.clear();
+    solidRt_.reset(); hdrRt_.reset(); manyC_.reset(); manyD_.reset(); depth_.reset(); solid_.reset(); deep_.reset(); grains_.reset(); sum_.reset(); hdr_.reset(); past_.reset();
+    resting_ = true;
+}
+
+bool Dome::bindMix(const QSize& past)
+{
+    using B = QRhiShaderResourceBinding; const auto V = B::VertexStage, Fr = B::FragmentStage, C = B::ComputeStage;
+    if (!past_ || past_->pixelSize() != past) { past_.reset(rhi_->newTexture(QRhiTexture::RGBA16F, past)); if (!past_->create()) return false; }
+    if (!mixSrb_) mixSrb_.reset(rhi_->newShaderResourceBindings());
+    mixSrb_->setBindings({B::uniformBuffer(0, V | Fr | C, u_.get()), B::sampledTexture(1, Fr, solid_.get(), linear_.get()), B::sampledTexture(2, Fr, grains_.get(), linear_.get()), B::sampledTexture(3, Fr, fa_.get(), round_.get()), B::sampledTexture(4, Fr, past_.get(), linear_.get())});
+    return mixSrb_->create();
+}
+
 bool Dome::make()
 {
+    struct Took { double& to; QElapsedTimer t; explicit Took(double& d) : to(d) { t.start(); } ~Took() { to = double(t.nsecsElapsed()) / 1e6; } } took(tookMs);
     using B = QRhiShaderResourceBinding;
     using T = QRhiTexture;
     const auto V = B::VertexStage, Fr = B::FragmentStage, C = B::ComputeStage;
@@ -137,7 +162,7 @@ bool Dome::make()
     samples = std::min(samples, 4);
     pic_ = inner_;
     for (auto& s : srb_) s.reset();
-    auto target = [&](Own<T>& t, Own<QRhiTextureRenderTarget>& rt, Own<QRhiRenderPassDescriptor>& rp, const QSize& size) { t.reset(rhi_->newTexture(T::RGBA16F, size, 1, T::RenderTarget)); if (!t->create()) return false; rt.reset(rhi_->newTextureRenderTarget(QRhiTextureRenderTargetDescription(QRhiColorAttachment(t.get())))); rp.reset(rt->newCompatibleRenderPassDescriptor()); rt->setRenderPassDescriptor(rp.get()); return rt->create(); };
+    auto target = [&](Own<T>& t, Own<QRhiTextureRenderTarget>& rt, Own<QRhiRenderPassDescriptor>& rp, const QSize& size) { t.reset(rhi_->newTexture(T::RGBA16F, size, 1, T::RenderTarget | T::UsedAsTransferSource)); if (!t->create()) return false; rt.reset(rhi_->newTextureRenderTarget(QRhiTextureRenderTargetDescription(QRhiColorAttachment(t.get())))); rp.reset(rt->newCompatibleRenderPassDescriptor()); rt->setRenderPassDescriptor(rp.get()); return rt->create(); };
     solid_.reset(rhi_->newTexture(T::RGBA16F, inner_, 1, T::RenderTarget)); deep_.reset(rhi_->newTexture(T::R16F, inner_, 1, T::RenderTarget));
     if (!solid_->create() || !deep_->create()) return fail("no room for what is solid");
     depth_.reset(rhi_->newRenderBuffer(QRhiRenderBuffer::DepthStencil, inner_, samples)); depth_->create();
@@ -153,7 +178,7 @@ bool Dome::make()
     const B u = B::uniformBuffer(0, V | Fr | C, u_.get());
     bind(solidSrb_, {u, B::sampledTexture(3, Fr, fa_.get(), round_.get()), B::sampledTexture(6, Fr, cover_.get(), mips_.get())});
     bind(sumSrb_, {u, B::bufferLoadStore(2, C, sum_.get()), B::imageStore(3, C, grains_.get(), 0)});
-    bind(mixSrb_, {u, B::sampledTexture(1, Fr, solid_.get(), linear_.get()), B::sampledTexture(2, Fr, grains_.get(), linear_.get()), B::sampledTexture(3, Fr, fa_.get(), round_.get())});
+    if (!bindMix(QSize(4, 4))) return fail("no room for the place before");
     sumC_.reset(rhi_->newComputePipeline()); sumC_->setShaderStage({QRhiShaderStage::Compute, shader("dm_sum.comp")}); sumC_->setShaderResourceBindings(sumSrb_.get()); if (!sumC_->create()) return fail("dm_sum failed");
     using G = QRhiGraphicsPipeline;
     auto pipe = [&](Own<G>& p, const char* v, const char* f, QRhiShaderResourceBindings* s, QRhiRenderPassDescriptor* rp, int blend) -> Own<G>& { // blend: 0 none, 1 added, 2 laid over
@@ -184,7 +209,7 @@ bool Dome::make()
 
 void Dome::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const DomeShot& s, const Output& out, float alpha)
 {
-    drawn_ = false;
+    drawn_ = false; idleFor_ = 0; resting_ = false; unseen_ = unseen_ > 2 ? 9 : 0; // (9: this is its first picture)
     if (!rhi_ || !u_ || inner_.isEmpty()) return;
     step(u);
     if (!ready(s.which)) return;
@@ -194,7 +219,10 @@ void Dome::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const Dom
     if (!srb_[w] && !bindPlace(s.which)) { srb_[w].reset(); return; }
     // Two scenes go on in a second place, with a drop or a bar: that one's shader is made ready before, not in that moment.
     here_ = was_ == s.which ? here_ + 1 : 0;
+    if (here_ == 90 && past_->pixelSize() != inner_ && !bindMix(inner_)) bindMix(QSize(4, 4));
     if (here_ == 90) if (const int next = s.which == DomeShot::Cocoon ? DomeShot::Gates : s.which == DomeShot::Gates ? DomeShot::Cocoon : s.which == DomeShot::Giant ? DomeShot::Neon : s.which == DomeShot::Neon ? DomeShot::Giant : 0; next && ready(next) && !srb_[size_t(next)] && !bindPlace(next)) srb_[size_t(next)].reset();
+    if (s.pass > 0 && was_ > 0 && was_ != s.which && s.t - tWas_ < .1 && past_->pixelSize() == inner_) { u->copyTexture(past_.get(), hdr_.get()); passes_ = s.which; } else if (passes_ != s.which || s.pass <= 0) passes_ = 0;
+    if (unseen_ > 2) { whole_ = 1; unseen_ = 0; } else whole_ = std::clamp(whole_ + s.dt / (newDress_ && dressing_ <= 0 ? -.38f : .60f), 0.f, 1.f);
     // the camera
     float n[kNumbers] = {}; const float aspect = float(inner_.width()) / float(std::max(1, inner_.height())), f = F * s.zoom / 540 * std::min(1.f, aspect / 1.45f) /* a narrow window sees all of its width */, shift = (540 - s.horizon) / 540, side = f / aspect * (s.eye[0] - s.aim[0]) / std::max(3.f, s.aim[1] + s.eye[2]);
     { const float cy = std::cos(s.turn[0]), sy = std::sin(s.turn[0]), cp = std::cos(s.turn[1]), sp = std::sin(s.turn[1]); // turned round a point in the middle of the place, so that it stays where it is
@@ -207,12 +235,12 @@ void Dome::prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const Dom
     put(pic_.width(), pic_.height(), all, open / 60); put(std::fmod(s.t, 7200.0), pic_.height() / 1080.0 * std::min(1.f, aspect / 1.45f) /* a narrow window is further away: its grains are smaller too */, worn_[0], s.grains);
     memcpy(o, s.fx, sizeof s.fx); o += 32; for (int k = 0; k < 32; ++k) { const float now = (&s.fx[0][0])[k], was = (&fxWas_[0][0])[k]; *o++ = same ? now + (was - now) * open : now; }
     for (int k = 0; k < 4; ++k) put(s.tone[k][0], s.tone[k][1], s.tone[k][2], k == 0 ? double(s.which) : k == 1 ? worn_[3] : k == 2 ? worn_[1] : worn_[2]);
-    memcpy(o, s.lamp, sizeof s.lamp); o += 32; memcpy(o, s.glow, sizeof s.glow); o += 32; put(s.haze[0], s.haze[1], s.haze[2], s.bloom); put(s.beat[0], s.beat[1], s.beat[2], s.aim[1]); put(s.gate[0], s.gate[1], s.gate[2], s.gate[3]); put(s.beat2[0], s.beat2[1], s.beat2[2], s.beat2[3]);
+    memcpy(o, s.lamp, sizeof s.lamp); o += 32; memcpy(o, s.glow, sizeof s.glow); o += 32; put(s.haze[0], s.haze[1], s.haze[2], s.bloom); put(s.beat[0], s.beat[1], s.beat[2], s.aim[1]); put(s.gate[0], s.gate[1], s.gate[2], s.gate[3]); put(s.beat2[0], s.beat2[1], s.beat2[2], s.beat2[3]); put(s.hat, passes_ ? s.pass : 0, s.dive, whole_ * whole_ * (3 - 2 * whole_));
     for (int k = 0; k < 8; ++k) if (n[32 + 8 + 64 + 16 + k * 4 + 2] <= 0) { n[32 + 8 + 64 + 16 + k * 4 + 2] = 1; } for (int k = 0; k < 8; ++k) if (n[32 + 8 + 64 + 16 + k * 4 + 3] <= 0) n[32 + 8 + 64 + 16 + k * 4 + 3] = 1;
     memcpy(vpWas_, n, sizeof vpWas_); memcpy(fxWas_, s.fx, sizeof fxWas_); tWas_ = s.t; was_ = s.which;
     u->updateDynamicBuffer(u_.get(), 0, sizeof n, n);
     for (size_t i = 0; i < mip_.size(); ++i) { const QSize from = i == 0 ? inner_ : mip_[i - 1]->pixelSize(), to = mip_[i]->pixelSize(); const float dn[4] = {1.f / float(from.width()), 1.f / float(from.height()), i == 0 ? .55f : 0.f, 0}, up[4] = {.5f / float(to.width()), .5f / float(to.height()), .82f, 0}; u->updateDynamicBuffer(downU_[i].get(), 0, 16, dn); u->updateDynamicBuffer(upU_[i].get(), 0, 16, up); }
-    const float finest = out.format == Output::Bits8 ? 1 / 255.f : 1 / 1023.f, fin[12] = {s.bloom, s.fade, 0, 0, float(std::fmod(s.t, 600.0)), alpha, out.format == Output::Linear ? 1.f : 0.f, out.white, out.head, out.headFull, out.wide, finest};
+    const float finest = out.format == Output::Bits8 ? 1 / 255.f : 1 / 1023.f, fin[12] = {s.bloom, s.fade, s.open, s.over, float(std::fmod(s.t, 600.0)), alpha, out.format == Output::Linear ? 1.f : 0.f, out.white, out.head, out.headFull, out.wide, finest};
     u->updateDynamicBuffer(finalU_.get(), 0, sizeof fin, fin);
     auto full = [&](QRhiTextureRenderTarget* rt, QRhiGraphicsPipeline* p, QRhiShaderResourceBindings* sr) { cb->beginPass(rt, Qt::black, {1.f, 0}, u); u = nullptr; cb->setGraphicsPipeline(p); cb->setViewport(QRhiViewport(0, 0, float(rt->pixelSize().width()), float(rt->pixelSize().height()))); cb->setShaderResources(sr); cb->draw(3); cb->endPass(); };
     cb->beginPass(solidRt_.get(), QColor(0, 0, 0, 0), {1.f, 0}, u); u = nullptr;

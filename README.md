@@ -32,18 +32,22 @@ The download is still 0.2.1. If you build the app yourself, you also get:
 |---|---|
 | ![A sunken land under a shaft of light](docs/images/crater.webp) | ![The hall with windows overhead](docs/images/vault.webp) |
 | ![Planets round the name](docs/images/planets.webp) | ![The round door](docs/images/portal.webp) |
-| ![Opening the side panel](docs/images/panel-open.webp) | ![Choosing a scene, then a drop](docs/images/panel-drop.webp) |
+| ![Opening the side panel](docs/images/panel-open.webp) | ![Choosing a scene](docs/images/panel-choose.webp) |
 
-- **15 new places in 13 scenes,** modelled on what the screen of the Sphere showed at live shows: gates and halls, pillars, a sunken land, planets, a wall of fire. The artist's logo or name, or the person on the cover, stands in them.
+- **15 new places in 13 scenes,** modelled on what the screen of the Sphere showed at live shows: gates and halls, pillars, a sunken land, planets, a wall of fire. The artist's logo or name, or the person on the cover, stands in them. When several artists made the song, they take turns.
 - **41 scenes in the list.** Six older ones that looked much like another were merged into it, and the aurora now belongs to the first easter egg alone.
-- **A new side panel.** No box any more: all 41 scenes are beams of light that come in from the left edge, in the colours of the cover, and move with the music. Point at one and it throws its scene into the air, moving to the beat of your song; click and that picture fills the window. Opening the panel cuts the whole picture into the beams, closing it lets them out again, and at a drop they shoot across the screen.
+- **A new side panel.** No box any more: all 41 scenes are beams of light that come in from the left edge, in the colours of the cover. Point at one and it throws its scene into the air, moving to the beat of your song; click and that picture fills the window. Opening the panel draws the left of the picture into the beams. The names stand still, so you can read them.
 - **No keys for single scenes.** Use the side panel: the mouse, the wheel, or `↑` `↓` and `Enter`; a right click leaves a scene out.
-- **Better listening.** The scene no longer changes in the middle of a drop, and the program that is really playing is found faster.
+- **Hears the drums themselves.** Two small neural networks on your PC pick out kick, snare and hi-hat, about 30 ms after they sound. By default the picture moves only to what was really heard; `L` switches to a second way that also works out the beat and fills in drums it could not hear. The "Hearing" page shows three lamps, so you can see what is found. Very soft drums in slow songs are still missed.
+- **Remembers songs.** The second time you play a song it knows where the builds, drops and quiet parts are: the same drop gets the same scene, and the last one gets a big one you have not seen yet. Only how loud the bass, middle and treble were is kept, on your PC (see *Privacy*).
+- **Scenes change more softly.** A new place opens out of the middle of the picture instead of being there from one frame to the next.
+- **The scene no longer changes** in the middle of a drop, and the program that is really playing is found faster.
 - **Covers.** A subject is recognised more often; a cover without one is shown whole.
 - **The colours of the new places** come from the cover now. Their grains are finer: every drum throws them outwards, and they come back before the next.
-- **Flashing.** The light of the new places only breathes with the beat. "Display" in the side panel has a stronger setting that strobes as the shows did. **Do not turn it on if flashing light can harm you or someone watching** (photosensitive epilepsy).
+- **Flashing lights.** The first start shows a warning about photosensitive epilepsy and lets you choose *Fewer flashes* or *Normal*; "Display" in the side panel changes it later. *Fewer* slows down every sudden brightening, in all scenes and easter eggs. *Strong* strobes as the shows did: do not use it if flashing light can harm you or someone watching. **No setting makes the app safe for people with photosensitive epilepsy.**
 - **The phoenix** flies past nebulas that are real volumetric clouds now: solid bodies with depth, flown past from far to near, with rolling heads, shadows in the folds and light shining through their edges.
 - **"Go Back"**: every burst lies a little differently, and its lines are drawn by single grains.
+- **Lighter.** In our test it used about a quarter less memory and half the video memory, with the same picture.
 - **Closing** the app no longer crashes or hangs now and then.
 
 ### Three easter eggs
@@ -105,6 +109,7 @@ Coming from 0.1.0: that version cannot update itself, so unzip the new one by ha
 |---|---|
 | `1`–`9`, `Q`–`P`, `A`–`L`, `Z`–`/` | Show one scene (only in 0.2.1 and before; the letter stands beside it in the side panel) |
 | `0` | Back to automatic |
+| `L` | How drums are found: only heard, or heard and worked out from the beat (not in the download yet) |
 | `Space` | A drop, by hand |
 | `←` `→` | Previous / next scene (with your own pictures: previous / next picture) |
 | `Ctrl+Alt+W` / `Ctrl+Alt+N` | Desktop on and off / next scene, from anywhere (can be changed) |
@@ -116,9 +121,10 @@ Command line: `AtomPlayer.exe [pictures…] [--swap 12] [--scene shell] [--size 
 
 ### Privacy
 
-- **Sound** is taken only from the music program that is playing, never from the microphone or the whole computer. It is reduced to a few numbers in memory and thrown away; nothing is recorded, saved or sent.
+- **Sound** is taken only from the music program that is playing, never from the microphone or the whole computer. It is reduced to a few numbers in memory and thrown away; no sound is recorded, saved or sent.
+- **Remembered songs** (not in the download yet): for each song, how strong its bass, middle and treble were over time is kept in the `songs` folder beside `settings.ini`, at most 50 MB. These numbers cannot be turned back into music and never leave your PC. Turn it off or clear it on the "Hearing" page.
 - **The network** is used for three things:
-  - Missing covers: title and artist go to Apple's store search and Deezer's search. The result stays in memory.
+  - Missing covers: title and artist go to Apple's store search (0.2.1 also asks Deezer's). The result stays in memory.
   - Artist logos: the artist's name goes to TheAudioDB, Wikipedia/Wikimedia, MusicBrainz and Fandom wikis, and the artist's official site may be opened. Logos are kept in the `logos` folder (at most 30 MB); your own images there come first and are never deleted.
   - New versions: at most once a day this page's newest release is looked up. Nothing about you is sent. Turn it off under *Updates*.
 - `--offline` turns off the first two.
@@ -128,7 +134,8 @@ Command line: `AtomPlayer.exe [pictures…] [--swap 12] [--scene shell] [--size 
 1. Visual Studio 2022 with C++, Qt 6.10+ for MSVC 2022 x64 (with Shader Tools), CMake and Ninja (both come with Qt).
 2. Unzip [ONNX Runtime 1.32.0 for Windows x64](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip) into `third/onnxruntime/`.
 3. Download [`onnx/model.onnx`](https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx) from onnx-community/depth-anything-v2-small and save it as `models/depth-anything-v2-small.onnx`.
-4. Run `build.bat` (set `QTDIR` if Qt is not in `C:\Qt\6.12.0\msvc2022_64`). The app is built into `build/`.
+4. Optional, for the second way of finding drums (`L`): turn the `small0` network of [Beat This!](https://github.com/CPJKU/beat_this) into ONNX with `tools/beatexport.py` (needs PyTorch) and save it as `models/beat.onnx`. Without it everything else works.
+5. Run `build.bat` (set `QTDIR` if Qt is not in `C:\Qt\6.12.0\msvc2022_64`). The app is built into `build/`.
 
 A program you built yourself is never changed by updates. The covers that the phoenix flies past are only in the download; without them it shows the cover, logos and names of the song you play.
 
@@ -146,16 +153,20 @@ Atom Player 是一个 Windows 小程序，适合放在副屏、电视或者桌�
 
 下载包还是 0.2.1。自己从源码编译的话，还会有这些（动图见上面英文部分）：
 
-- **15 处新的地方，分在 13 个场景里**，参考了 Sphere 现场大屏上的画面：大门和长廊、石柱、陨石谷、星球、火墙等。里面放的是当前歌手的 logo 或名字，或者封面上的人。
+- **15 处新的地方，分在 13 个场景里**，参考了 Sphere 现场大屏上的画面：大门和长廊、石柱、陨石谷、星球、火墙等。里面放的是当前歌手的 logo 或名字，或者封面上的人；合作的歌，几位歌手会轮流出现。
 - **列表里一共 41 个场景**：六个和别的场景很像的老场景合并掉了，极光只留在第一个彩蛋里。
-- **全新的侧边栏**：没有面板了，41 个场景是从屏幕左边射进来的 41 道光，颜色跟着封面，随音乐跳动。指到哪道光，它就把那个场景投到空中，画面踩着你这首歌的拍子动；点一下，画面冲满整个窗口。打开侧边栏时，整个画面会被切成这些光，关掉时再射回去；遇到 drop，它们会一齐射穿屏幕。
+- **全新的侧边栏**：没有面板了，41 个场景是从屏幕左边射进来的 41 道光，颜色跟着封面。指到哪道光，它就把那个场景投到空中，画面踩着你这首歌的拍子动；点一下，画面冲满整个窗口。打开侧边栏时，画面左边会被吸进这些光里。名字站着不动，方便看。
 - **去掉了一个场景一个按键**：在侧边栏里选，可以用鼠标、滚轮，或者 `↑` `↓` 加 `Enter`；右键可以让一个场景不再自动出现。
-- **听得更准**：爆点中途不再换场景，也能更快找到真正在放歌的那个程序。
+- **直接听鼓**：两个很小的神经网络在你的电脑上认出底鼓、军鼓和踩镲，响了之后大约 30 毫秒就知道。默认只跟着真正听到的鼓动；按 `L` 换成第二种方式，会再推算拍子，把没听清的鼓补上。“听歌”页有三道光，能看到它听到了什么。慢歌里打得很轻的鼓还是会漏。
+- **记住听过的歌**：第二次放同一首歌时，它知道哪里是铺垫、哪里是爆点、哪里安静：同一段爆点用同一个场景，最后一段换一个还没出现过的大场景。只在你的电脑上记低音、中音、高音的强弱（见“隐私”）。
+- **换场景更柔和**：新场景从画面中间展开，不再一帧之间突然换掉。
+- **爆点中途不再换场景**，也能更快找到真正在放歌的那个程序。
 - **封面**：更容易认出主体；没有主体的封面会完整显示。
 - **新场景的颜色**现在跟着封面走，粒子更细：每个鼓点都会把它们往外推一下，再收回来。
-- **闪光**：新场景的光默认只随拍子轻轻起伏。侧边栏的“显示”页里可以改成“强”，会像现场那样频闪。**如果你或旁边的人对闪光敏感（光敏性癫痫），请不要打开。**
+- **闪光**：第一次打开会先显示光敏性癫痫警告，可以选“减少闪光”或“正常”，以后在侧边栏的“显示”页里改。“减少”会放慢所有场景和彩蛋里突然变亮的地方；“强”会像现场那样频闪，如果你或旁边的人对闪光敏感，请不要打开。**不管选哪一档，都不能保证对光敏性癫痫患者安全。**
 - **凤凰**飞过的星云改成了真正的体积云：有厚度、有前后，镜头直接从旁边飞过去；云絮会翻卷，褶子里有阴影，边缘透光。
 - **“Go Back”**：每次炸开都稍有不同，线条由一颗颗粒子画出来。
+- **更省资源**：在我们的测试里，内存少了约四分之一，显存少了一半，画面不变。
 - **退出**时不再偶尔崩溃或卡住。
 
 ### 三个彩蛋
@@ -203,6 +214,7 @@ Remix 和其他版本不会触发。三个都是代码实时画的，参考了 S
 |---|---|
 | `1`–`9`、`Q`–`P`、`A`–`L`、`Z`–`/` | 切到某个场景（只在 0.2.1 和更早的版本里有；侧边栏里每个场景旁边写着对应的键） |
 | `0` | 回到自动 |
+| `L` | 怎么找鼓：只听，或者听加推算（下载包里还没有） |
 | 空格 | 手动来一次“爆点” |
 | `←` `→` | 上一个 / 下一个场景（用自己的图片时是上一张 / 下一张） |
 | `Ctrl+Alt+W` / `Ctrl+Alt+N` | 进出壁纸 / 下一个场景，在哪儿都能按（可以改） |
@@ -212,9 +224,10 @@ Remix 和其他版本不会触发。三个都是代码实时画的，参考了 S
 
 ### 隐私
 
-- **声音**只取自正在放歌的音乐程序，不碰麦克风，也不听整台电脑。只在内存里算成几个数字，马上丢弃，不录音、不保存、不上传。
+- **声音**只取自正在放歌的音乐程序，不碰麦克风，也不听整台电脑。只在内存里算成几个数字，马上丢弃，不录音、不保存声音、不上传。
+- **记住的歌**（下载包里还没有）：每首歌只记低音、中音、高音随时间的强弱，放在 `settings.ini` 旁边的 `songs` 文件夹里，最多 50 MB。这些数字还原不成音乐，也不会离开你的电脑。在“听歌”页可以关掉或清空。
 - **联网**只为三件事：
-  - 查缺的封面：把歌名和歌手发给苹果商店和 Deezer 的公开搜索，结果只放在内存里。
+  - 查缺的封面：把歌名和歌手发给苹果商店的公开搜索（0.2.1 还会问 Deezer），结果只放在内存里。
   - 查歌手 logo：把歌手名字发给 TheAudioDB、维基百科/维基共享资源、MusicBrainz 和 Fandom 维基，还可能打开歌手官网。logo 存在 `logos` 文件夹（最多 30 MB）；你自己放进去的图片优先使用，永远不会被删除。
   - 看有没有新版本：每天最多查一次本页最新的 release，不发送任何个人信息。可以在“更新”页关掉。
 - 用 `--offline` 启动会关掉前两项。

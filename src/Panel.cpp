@@ -89,6 +89,11 @@ void Choices::load(const QString& file)
     high = std::clamp(s.value("highlights", 1).toInt(), 0, 2);
     wide = s.value("wide", 1).toInt() != 0;
     sand = s.value("startSand", 1).toInt() != 0;
+    guess = s.value("guessBeat", 0).toInt() != 0;
+    remember = s.value("rememberSongs", 1).toInt() != 0;
+    calm = s.value("fewerFlashes", 0).toInt() != 0;
+    warned = s.value("warned", 0).toInt();
+    shownHow = s.value("panelSeen", 0).toInt() != 0;
     flicker = s.value("strobe", 0).toInt() != 0; // (until round 136 "flicker", on by itself: too much)
     for (int k = 0; k < 2; ++k) {
         const QString at = QLatin1String(k ? "next" : "desk");
@@ -127,6 +132,11 @@ void Choices::save(const QString& file) const
     s.setValue("highlights", high);
     s.setValue("wide", wide);
     s.setValue("startSand", sand);
+    s.setValue("guessBeat", guess);
+    s.setValue("rememberSongs", remember);
+    s.setValue("fewerFlashes", calm);
+    s.setValue("warned", warned);
+    s.setValue("panelSeen", shownHow);
     s.setValue("strobe", flicker);
     for (int k = 0; k < 2; ++k) {
         const QString at = QLatin1String(k ? "next" : "desk");
@@ -152,6 +162,8 @@ void Panel::setNow(const Now& n)
 
 void Panel::step(double dt, const QSizeF& window, double ratio)
 {
+    notice.step(dt, window, ratio, mouse_, QVector3D(float(accent_.redF()), float(accent_.greenF()), float(accent_.blueF())));
+    { static double since = 0; since += dt; counted_ += dt; for (double& a : lampAt_) a += dt; if (open_ && tab_ == 5 && since > 1 / 61.0) { since = 0; dirty_ = true; } }
     if (window != window_ || ratio != ratio_) { window_ = window; ratio_ = ratio; dirty_ = true; }
     auto glide = [&](double& v, double to, double seconds) { if (v == to) return false; v += (to - v) * (1 - std::exp(-dt / seconds)); if (std::abs(v - to) < 0.002) v = to; return true; };
     glide(slide_, open_ ? 1 : 0, open_ ? 0.15 : 0.075);
@@ -182,7 +194,7 @@ void Panel::step(double dt, const QSizeF& window, double ratio)
     }
     if (state_.kick > 0.25f && kickAge_ > 0.12) { kickAge_ = 0; kickWas_ = state_.kick; } else kickAge_ += dt;
     kick_ = std::max(kick_ * std::exp(-dt / 0.16), double(state_.kick));
-    if (!open_ && slide_ <= 0) { seenCard_ = 0; shown_ = pointed_ = -1; page_ = tab_ == 0; if (closeAt_ > 0.7) long_.fill(0); return; }
+    if (!open_ && slide_ <= 0) { seenCard_ = 0; shown_ = pointed_ = -1; page_ = tab_ == 0; if (closeAt_ > 0.7) { long_.fill(0); name_.fill(0); } return; }
     scrollTo_ = std::clamp(scrollTo_, 0.0, most_);
     if (std::abs(scroll_ - scrollTo_) > 0.3) { glide(scroll_, scrollTo_, 0.06); dirty_ = true; } else if (scroll_ != scrollTo_) { scroll_ = scrollTo_; dirty_ = true; }
     for (int k = 0; k < kScenes; ++k) { double v = knob_[k]; if (glide(v, choices.on[k] ? 1 : 0, 0.07)) knob_[k] = float(v); }
@@ -217,19 +229,23 @@ void Panel::step(double dt, const QSizeF& window, double ratio)
         const double sound = 1.15 * state_.high * near_to(0.10, 0.24) + 1.0 * state_.mid * near_to(0.48, 0.24) + 1.0 * state_.bass * near_to(0.90, 0.24);
         const double will = 0.60 + 0.40 * std::sin(time_ * (1.7 + 1.9 * std::abs(h)) + k * 2.399);
         const double run = kickWas_ * std::exp(-std::pow((u - (1.02 - kickAge_ * 2.6)) / 0.07, 2)) * std::exp(-kickAge_ * 1.5);
-        double to = 78 + 44 * std::abs(h) + rest * (165 * std::min(1.1, sound) * will + 70 * run) + 7 * std::sin(time_ * 0.8 + k * 0.55), bright = 0.62 + 0.30 * sound * will + 0.35 * run;
-        if (pointed_ >= 0) { const double d = (k - pointed_) * w.pitch / 34; to += 74 * std::exp(-d * d); bright *= 0.72 + 0.5 * std::exp(-d * d); }
-        if (k == now) { to = std::max(to, 150.0) + 40 + 22 * kick_; bright = 1.15 + 0.25 * kick_; }
+        // (Until the evening of 2027-01-01 they went 165 with the sound and 70 with a drum, and the names with them: nobody could read those.)
+        double stands = 92 + 78 * std::abs(h), bright = 0.66 + 0.24 * sound * will + 0.20 * run;
+        const double moves = rest * (13 * std::min(1.1, sound) * will + 6 * run);
+        if (pointed_ >= 0) { const double d = (k - pointed_) * w.pitch / 34; stands += 30 * std::exp(-d * d); bright *= 0.72 + 0.5 * std::exp(-d * d); }
+        if (k == now) { stands = std::max(stands, 150.0) + 40; bright = 1.15 + 0.15 * kick_; }
         const double on = knob_[int(kList[k])];
-        to = 26 + (to - 26) * (k == now ? 1 : on);
+        stands = 26 + (stands - 26) * (k == now ? 1 : on);
         bright *= k == now ? 1 : 0.16 + 0.84 * on;
-        if (k == pointed_) { to = std::max(to, 176.0); bright = 1.25; }
-        if (dropAt_ < 2) { // the drop: all of them at once, from the middle outwards
+        if (k == pointed_) { stands = std::max(stands, 176.0); bright = 1.25; }
+        double to = stands + moves * (k == now ? 1 : on);
+        if (dropAt_ < 2) { // the drop: a light goes through all of them, from the middle outwards
             const double a = dropAt_ - 0.0035 * std::abs(k - kShown / 2), s = a > 0 ? std::exp(-std::pow(a / 0.62, 2.0)) : 0;
-            to += s * (window_.width() * (0.80 + 0.35 * std::abs(h)) - to);
-            bright = std::max(bright, 0.3 + on) + 0.9 * s;
+            to += 16 * s;
+            bright += 0.55 * s * (0.3 + 0.7 * on);
         }
-        const double v = long_[k], slow = to > v ? 0.035 : 0.13;
+        { const double at = stands + 20; if (name_[k] <= 0) name_[k] = float(at); name_[k] += float((at - name_[k]) * (1 - std::exp(-dt / 0.10))); }
+        const double v = long_[k], slow = to > v ? 0.05 : 0.16;
         long_[k] = float(v + (to - v) * (1 - std::exp(-dt / slow)));
         light_[k] = float(light_[k] + (bright - light_[k]) * (1 - std::exp(-dt / 0.06)));
     }
@@ -278,6 +294,7 @@ bool Panel::move(const QPointF& at)
 }
 bool Panel::wheel(const QPointF& at, double by)
 {
+    if (notice.warning()) return true;
     if (!over(at)) return false;
     if (tab_ == 0) { turned_ += by; while (std::abs(turned_) >= 120) { key(turned_ > 0 ? -1 : 1); turned_ -= turned_ > 0 ? 120 : -120; } return true; }
     scrollTo_ = std::clamp(scrollTo_ - by * 0.9, 0.0, most_);
@@ -286,6 +303,7 @@ bool Panel::wheel(const QPointF& at, double by)
 bool Panel::press(const QPointF& at)
 {
     mouse_ = at;
+    if (notice.warning()) { notice.press(at); return true; }
     if (!open_) {
         const QPointF d = at - QPointF(34, 34);
         if (d.x() * d.x() + d.y() * d.y() > 24 * 24) return false;
@@ -331,12 +349,19 @@ bool Panel::enter()
 }
 bool Panel::pressRight(const QPointF& at)
 {
+    if (notice.warning()) return true;
     if (!over(at)) return false;
     mouse_ = at;
     const int k = tab_ != 0 ? -1 : shown_ >= 0 && seenCard_ > 0.3 && card().contains(at) ? shown_ : placeUnder(at);
     if (k >= 0) act({{}, Switch, int(kList[k])});
     return true;
 }
+void Panel::drums(float kick, float snare, float hat)
+{
+    const float v[3] = {kick, snare, hat};
+    for (int k = 0; k < 3; ++k) if (v[k] > 0) { lamp_[k] = std::max(0.45f, std::min(1.f, v[k])); lampAt_[k] = 0; }
+}
+
 // Along a slider: what it stands at is shown at once and taken when it is let go.
 void Panel::drag(double x)
 {
@@ -369,7 +394,7 @@ void Panel::act(const Hit& h)
     if (h.what >= Preset && h.what <= Smooth) choices.hint = 0;
     switch (h.what) {
     case Close: setOpen(false); return;
-    case Tab: if (tab_ == h.which) return; tab_ = h.which; scroll_ = scrollTo_ = 0; recording_ = -1; return;
+    case Tab: if (tab_ == h.which) return; tab_ = h.which; scroll_ = scrollTo_ = 0; recording_ = -1; forgetting_ = strongly_ = 0; counted_ = 9; return;
     case Play: if (play) play(h.which); return;
     case Auto: if (play) play(-1); return;
     case Order_: choices.order = h.which; break;
@@ -388,7 +413,12 @@ void Panel::act(const Hit& h)
     case High: choices.high = h.which; break;
     case Wide: choices.wide = h.which; break;
     case Sand: choices.sand = h.which; break;
-    case Flicker: choices.flicker = h.which; break;
+    case Guess: choices.guess = h.which; break;
+    case Remember: choices.remember = h.which; forgetting_ = 0; break;
+    case Forget: if (!forgetting_) { forgetting_ = 1; return; } forgetting_ = 0; counted_ = 9; if (forget) forget(); return;
+    case Flicker: // 0 fewer flashes, 1 as it is, 2 as hard as in the shows: that one is asked for twice
+        if (h.which == 2 && !choices.flicker && !strongly_) { strongly_ = 1; return; }
+        strongly_ = 0; choices.calm = h.which == 0; choices.flicker = h.which == 2; break;
     case DeskNow: recording_ = -1; if (desk) desk(); return;
     case KeyRecord: recording_ = recording_ == h.which ? -1 : h.which; keyNote_[h.which].clear(); return;
     case KeyOff: recording_ = -1; choices.keys[h.which] = {}; keyNote_[h.which].clear(); if (keyChanged) keyChanged(); break;
@@ -513,7 +543,7 @@ void Panel::paint()
         reach(r, what, which);
     };
 
-    row(34, {text("效果"), text("性能"), text("显示"), text("壁纸"), text("更新")}, tab_, Tab, {0, 1, 2, 3, 4}, 15, left, wide - 30);
+    row(34, {text("效果"), text("听歌"), text("性能"), text("显示"), text("壁纸"), text("更新")}, tab_ == 0 ? 0 : tab_ == 5 ? 1 : tab_ + 1, Tab, {0, 5, 1, 2, 3, 4}, 15, left, wide - 30);
     if (update && update->news()) { p.setPen(Qt::NoPen); p.setBrush(QColor(80, 235, 128)); p.drawEllipse(QPointF(right - 34, 36), 3, 3); }
     {
         const QRectF close(right - 14, 30, 34, 34);
@@ -648,6 +678,44 @@ void Panel::paint()
         }
         need_ = y + scroll_ + 8;
         most_ = std::max(0.0, need_ - full());
+    } else if (tab_ == 5) { // how it listens
+        double y = 100 - scroll_;
+        auto title = [&](const char* t) { say(QRectF(left, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
+        auto words = [&](const QString& t, const QColor& c) {
+            const QFont f = font(12);
+            const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 2, 500), Qt::TextWordWrap, t).height();
+            say(QRectF(left, y, wide - 2, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, c);
+            y += tall + 8;
+        };
+        title("听到的鼓");
+        static const char* kDrums[3] = {"底鼓", "军鼓", "踩镲"};
+        for (int k = 0; k < 3; ++k) { // a bar of light for each, long in the moment it is heard
+            const double on = lamp_[k] * std::exp(-lampAt_[k] / 0.11);
+            say(QRectF(left, y, 50, 24), Qt::AlignVCenter, text(kDrums[k]), font(13), on > 0.25 ? strong : weak);
+            beam(QRectF(0, y + 24, kWide * 0.10 + (kWide - 40) * 0.90 * on, 3), 0.10 + 0.85 * on);
+            y += 34;
+        }
+        y += 8;
+        title("鼓点怎么来（按 L 也能切换）");
+        row(y, {text("只听"), text("听＋猜")}, choices.guess, Guess, {0, 1});
+        y += 40;
+        words(choices.guess ? text("听到的鼓之外，还会算出拍子：歌里听不清的鼓按拍子补上，换场景对齐小节。") : text("听到鼓才动，听不到就不动，一下都不补。"), weak);
+        y += 10;
+        title("记住听过的歌");
+        row(y, {text("开"), text("关")}, choices.remember ? 0 : 1, Remember, {1, 0});
+        y += 40;
+        words(text("第二次放同一首歌时，会提前知道哪里蓄力、哪里爆发，场景跟着整首歌排。只在这台电脑上记低中高音的强弱数字，不存声音，最多 50 MB。"), weak);
+        if (choices.remember && !song_.isEmpty()) words(song_, strong);
+        if (counted_ > 2 && shelf) { counted_ = 0; count_ = shelf(); }
+        say(QRectF(left, y, wide, 24), Qt::AlignVCenter, text("已记 %1 首，%2 MB").arg(count_.songs).arg(double(count_.bytes) / 1048576, 0, 'f', 1), font(12), weak);
+        if (count_.songs) {
+            const QString t = forgetting_ ? text("再点一次，全部清空") : text("清空"); const QFont f = font(12, forgetting_ ? QFont::DemiBold : QFont::Normal);
+            const double w = QFontMetricsF(f).horizontalAdvance(t) + 2; const QRectF r(right - w, y, w, 24);
+            say(r.adjusted(-2, 0, 4, 0), Qt::AlignVCenter, t, f, hot(r) || forgetting_ ? strong : weak); reach(r, Forget, 0);
+        }
+        y += 34;
+        need_ = y + scroll_ + 8;
+        most_ = std::max(0.0, need_ - full());
     } else if (tab_ == 3) {
         double y = 100 - scroll_;
         auto title = [&](const char* t) { say(QRectF(left, y, wide, 22), Qt::AlignVCenter, text(t), font(12), weak); y += 24; };
@@ -709,9 +777,14 @@ void Panel::paint()
         title("启动动画（风吹散沙子）");
         row(y, {text("开"), text("关")}, choices.sand ? 0 : 1, Sand, {1, 0});
         y += 46;
-        title("闪光（强：像现场那样频闪）");
-        row(y, {text("柔和"), text("强")}, choices.flicker ? 1 : 0, Flicker, {0, 1});
-        y += 50;
+        title("闪光");
+        row(y, {text("减少"), text("正常"), text("强")}, choices.flicker ? 2 : choices.calm ? 0 : 1, Flicker, {0, 1, 2});
+        y += 38;
+        {
+            const QString t = strongly_ ? text("“强”会像现场那样快速频闪，光敏的人不要打开。再点一次“强”确认。") : choices.flicker ? text("会像现场那样快速频闪。光敏的人请选“减少”。") : choices.calm ? text("所有场景、彩蛋和侧边栏都压住快闪。能降低风险，但不能保证完全安全。") : text("光敏的人请选“减少”。");
+            const QFont f = font(12); const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 2, 500), Qt::TextWordWrap, t).height();
+            say(QRectF(left, y, wide - 2, tall + 2), Qt::AlignLeft | Qt::TextWordWrap, t, f, strongly_ ? QColor(255, 190, 150) : weak); y += tall + 16;
+        }
         for (int k = 0; k < told_.size(); ++k) { // the first line stands out
             const QFont f = font(k ? 12 : 13);
             const double tall = QFontMetricsF(f).boundingRect(QRectF(0, 0, wide - 2, 500), Qt::TextWordWrap, told_[k]).height();
@@ -824,12 +897,13 @@ bool Panel::init(QRhi* rhi, QRhiRenderPassDescriptor* pass)
     pass_ = pass;
     for (int k = 0; k < kScenes; ++k) knob_[k] = choices.on[k] ? 1.f : 0.f;
     numbers_.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kNumbers * 4));
-    return numbers_->create();
+    return numbers_->create() && notice.init(rhi, pass);
 }
 
 void Panel::upload(QRhiResourceUpdateBatch* u, const Stage& stage, const QSize& pixels)
 {
     pixels_ = pixels;
+    notice.upload(u, pixels, stage.output().format == Output::Linear, stage.output().white);
     if (!numbers_ || (slide_ <= 0 && button_ <= 0 && closeAt_ >= 0.7)) return;
     QRhiTexture* const live = state_.live == 2 && stage.dome.picture() ? stage.dome.picture() : stage.blurred(0);
     const QSize size = image_.isNull() ? QSize(1, 1) : image_.size();
@@ -909,12 +983,13 @@ void Panel::upload(QRhiResourceUpdateBatch* u, const Stage& stage, const QSize& 
                          float(std::max(0, burst_)), float(std::min(9.0, dropAt_)), 0.f, 0.f,
                          float(yaw_), float(pitch_), 0.f, 0.f,
                          float(std::min(9.0, openAt_)), float(std::min(9.0, closeAt_)), state_.live ? 1.f : 0.f, 0.f};
-    for (int k = 0; k < kShown; ++k) { float* to = n + 4 * (kHead + k); to[0] = long_[size_t(k)]; to[1] = light_[size_t(k)]; to[2] = strip_[size_t(k)]; to[3] = 0; }
+    for (int k = 0; k < kShown; ++k) { float* to = n + 4 * (kHead + k); to[0] = long_[size_t(k)]; to[1] = light_[size_t(k)]; to[2] = strip_[size_t(k)]; to[3] = name_[size_t(k)]; }
     u->updateDynamicBuffer(numbers_.get(), 0, sizeof n, n);
 }
 
 void Panel::draw(QRhiCommandBuffer* cb)
 {
+    struct Last { Notice& n; QRhiCommandBuffer* cb; ~Last() { n.draw(cb); } } last{notice, cb}; // over the side bar
     if (!pipe_ || !srb_ || (slide_ <= 0 && button_ <= 0 && closeAt_ >= 0.7)) return;
     const int wide = slide_ > 0 ? qRound((seenCard_ > 0 ? card().right() + 260 : kWide + 230) * ratio_) : qRound(150 * ratio_), all = whole() ? pixels_.width() : 0, tall = slide_ > 0 || whole() ? pixels_.height() : qRound(90 * ratio_);
     cb->setGraphicsPipeline(pipe_.get());

@@ -1,5 +1,4 @@
 #include "Beats.h"
-#include "BeatsNet.h"
 #include <algorithm>
 #include <cmath>
 
@@ -7,42 +6,18 @@ namespace {
 constexpr double kHops = Bands::kHops; // a second
 float unit(float v) { return std::clamp(v, 0.f, 1.f); }
 
-// The small network: what it sees around a moment, to how likely a kick and a snare begin there. Taught by tools/beattrain.py.
-template <class Net>
-std::array<float, 2> askOne(const float* in, int n)
-{
-    float a[Net::kFirst], b[Net::kSecond];
-    auto layer = [](const float* w, const float* bias, const float* from, int many, float* to, int out, bool bend) {
-        for (int o = 0; o < out; ++o, w += many) {
-            float v = 0;
-            for (int i = 0; i < many; ++i) v += w[i] * from[i];
-            v += bias[o];
-            to[o] = bend && v < 0 ? 0.01f * v : v;
-        }
-    };
-    layer(Net::w0, Net::b0, in, n, a, Net::kFirst, true);
-    layer(Net::w1, Net::b1, a, Net::kFirst, b, Net::kSecond, true);
-    float out[2];
-    layer(Net::w2, Net::b2, b, Net::kSecond, out, 2, false);
-    return {out[0], out[1]};
-}
-template <class A, class B>
-std::array<float, 2> ask(const float* in, int n) // both, taught with different songs: their mean errs less than either
-{
-    const auto a = askOne<A>(in, n), b = askOne<B>(in, n);
-    return {1 / (1 + std::exp(-0.5f * (a[0] + b[0]))), 1 / (1 + std::exp(-0.5f * (a[1] + b[1])))};
-}
 }
 
-Beats::Beats(int rate) : bands_(rate), drums_(kPast, 0.f) { static_assert(SureNet::kAhead == kWait); reset(); }
+Beats::Beats(int rate) : bands_(rate), drums_(kPast, 0.f) { reset(); }
 
 void Beats::reset()
 {
     bands_.clear();
+    net_.reset();
     for (auto& f : seen_) f = {};
-    kick_ = {}; snare_ = {};
+    kick_ = {}; snare_ = {}; hat_ = {};
     std::fill(drums_.begin(), drums_.end(), 0.f);
-    now_ = 0; period_ = next_ = 0; sure_ = 0; clearK_ = clearS_ = 1; untilFit_ = 100; away_ = 0;
+    now_ = 0; period_ = next_ = 0; sure_ = 0; clearK_ = clearS_ = clearH_ = 1; untilFit_ = 100; away_ = 0; ledFor_ = 0; barKnown_ = false;
     usualK_ = usualS_ = heardK_ = heardS_ = {};
     beats_ = learnt_ = 0; fired_ = -1; lastHit_ = -1000; lastDrum_ = -100000;
     out_ = {};
@@ -51,7 +26,7 @@ void Beats::reset()
 Beats::Out Beats::take()
 {
     const Out o = out_;
-    out_.hit = out_.kick = out_.snare = out_.beat = 0;
+    out_.hit = out_.kick = out_.snare = out_.hat = out_.beat = 0;
     out_.onBeat = false;
     return o;
 }
@@ -66,7 +41,7 @@ float Beats::find(Finder& f, float likely, float need, float power, bool sounds)
 {
     ++f.since;
     float strong = 0;
-    if (sounds && f.since >= 16 && f.last > need && likely <= f.last) {
+    if (sounds && f.since >= 12 && f.last > need && likely <= f.last) {
         strong = unit(0.25f + 0.6f * f.power / std::max(0.02f, f.typical));
         f.since = 0;
         f.typical += (f.power - f.typical) * (f.typical <= 0 ? 1.f : 0.15f);
@@ -90,12 +65,9 @@ void Beats::hop()
     auto place = [](long long slot) { return size_t(((slot % kSlots) + kSlots) % kSlots); };
     seen_[size_t(now_ % kSeen)] = bands_.frame;
     auto back = [&](int ago) -> const Bands::Frame& { return seen_[size_t((now_ - ago + kSeen * 2) % kSeen)]; };
-    float sight[Sight::size(kWait)];
     // What began kWait hops ago, now that it is known how it went on; and what begins right now, less sure.
-    Sight::fill([&](int k) -> const Bands::Frame& { return back(SureNet::kAhead - k); }, SureNet::kAhead, sight);
-    const auto sure = ask<SureNet, SureNetB>(sight, Sight::size(SureNet::kAhead));
-    Sight::fill([&](int k) -> const Bands::Frame& { return back(FastNet::kAhead - k); }, FastNet::kAhead, sight);
-    const auto fast = ask<FastNet, FastNetB>(sight, Sight::size(FastNet::kAhead));
+    const auto heard = net_.hear(bands_.frame.data());
+    const float* const sure = heard.data(), * const fast = sure + 3;
 
     const bool sounds = bands_.loud > bands_.loudPeak * 0.015f && bands_.loudPeak > 2e-7f;
     const double then = double(now_ - kWait), t = double(now_) / kHops;
@@ -103,9 +75,12 @@ void Beats::hop()
     // in a soft song they are always a little doubtful.
     clearK_ = std::max(sure[0], clearK_ * 0.99965f); // halves in 10 s
     clearS_ = std::max(sure[1], clearS_ * 0.99965f);
-    const float known = unit(sure_ * 3); // without a steady beat to go by one has to be clearer: a singer alone has strokes too
-    float needK = std::clamp(0.80f * clearK_, 0.60f - 0.10f * known, 0.72f), needS = std::clamp(0.78f * clearS_, 0.56f - 0.18f * known, 0.66f);
-    if (period_ > 0 && sure_ > 0.3f) { // where the pattern has a drum, a fainter one will do; where it never had one, it has to be clearer
+    const float known = pure ? 1.f : unit(sure_ * 3); // without a steady beat to go by one has to be clearer: a singer alone has strokes too
+    (void)known;
+    // How clear one has to be follows how clear the drums of this song are: nearly certain in music full of them, less where they are played lightly.
+    auto need = [](float c) { return c > 0.72f ? std::min(0.90f * c, 0.76f) : std::max(0.22f, 0.648f - 1.35f * (0.72f - c)); };
+    float needK = need(clearK_), needS = need(clearS_);
+    if (!pure && period_ > 0 && sure_ > 0.3f) { // where the pattern has a drum, a fainter one will do; where it never had one, it has to be clearer
         double off;
         const size_t slot = place(slotOf(then, off));
         const float on = float(std::exp(-off * off / 18));
@@ -117,15 +92,17 @@ void Beats::hop()
     const Bands::Frame& is = back(kWait - 3);
     const Bands::Frame& was = back(kWait + 4);
     auto more = [&](int b) { return std::max(0.f, is[size_t(b)] - was[size_t(b)]); };
-    const float k = find(kick_, sure[0], needK, more(0) + more(1) + 0.5f * more(2) + 0.2f * is[0], sounds);
-    const float s = find(snare_, sure[1], needS, more(4) + more(6) + more(8) + 0.2f * is[4], sounds);
+    const float k = find(kick_, sure[0], needK, more(0) + more(1) + 0.5f * (more(2) + more(3)) + 0.2f * is[1], sounds);
+    const float s = find(snare_, sure[1], needS, more(7) + more(10) + more(12) + 0.2f * is[7], sounds);
+    clearH_ = std::max(sure[2], clearH_ * 0.99965f);
+    if (const float h = find(hat_, sure[2], 0.60f, more(14) + more(15) + more(16), sounds); h > 0) { out_.hat = std::max(out_.hat, h); if (hats) hats->push_back({t, h}); }
     float strong = std::max(k, s);
     if (k > 0) { out_.kick = std::max(out_.kick, k); if (kicks) kicks->push_back({t, k}); }
     if (s > 0) { out_.snare = std::max(out_.snare, s); if (snares) snares->push_back({t, s}); }
     float any = 0;
-    for (int b = 0; b < Bands::kCount; ++b) any += more(b);
+    for (int b = 0; b < Bands::kCount; ++b) any += more(b) * (11.f / Bands::kCount);
     drums_[size_t(now_ % kPast)] = std::max(0.f, sure[0] - 0.15f) + std::max(0.f, sure[1] - 0.15f) + 0.02f * any;
-    if (--untilFit_ <= 0) { fit(); untilFit_ = 60; }
+    if (ledFor_ > 0) --ledFor_; else if (--untilFit_ <= 0) { fit(); untilFit_ = 60; barKnown_ = false; }
 
     float fire = 0;
     if (strong > 0) {
@@ -143,7 +120,7 @@ void Beats::hop()
         if (then - double(lastHit_) > 11) fire = strong;
     }
     const float now = std::max(fast[0], fast[1]);
-    if (sounds && now > 0.93f && now_ - lastHit_ > 18) fire = std::max(fire, 0.7f); // beyond doubt
+    if (sounds && now > 0.90f && now_ - lastHit_ > 18) fire = std::max(fire, 0.7f); // beyond doubt
     if (period_ > 0) {
         double off;
         // a quarter of a beat is over, and what was in it is known: learn
@@ -158,7 +135,7 @@ void Beats::hop()
         const size_t i = place(slot), j = place(slot + kSlots / 2); // a bar, or every other bar
         const float usual = std::max({usualK_[i], usualS_[i], 0.5f * (usualK_[i] + usualK_[j]), 0.5f * (usualS_[i] + usualS_[j])});
         const bool going = sure_ > 0.45f && sounds && double(now_ - lastDrum_) < period_ * 2.2 + kWait && bands_.quick > 0.4f * bands_.loud;
-        if (going && usual > 0.5f && slot != fired_ && now_ - lastHit_ > 14) {
+        if (!pure && going && usual > 0.5f && slot != fired_ && now_ - lastHit_ > 14) {
             const bool begins = now > 0.35f && off > -4 && off < 7;
             const bool due = slot % 4 == 0 && off >= 4 && off < 7; // on a beat the picture answers even if the mix hides the drum
             if (begins || due) { fire = std::max(fire, 0.35f + 0.6f * usual); fired_ = slot; }
@@ -172,10 +149,11 @@ void Beats::hop()
         float least = 1;
         for (size_t b = 0; b < kSlots; b += 4) least = std::min(least, 0.5f * (usualK_[b] + usualK_[(b + 4) % kSlots])); // one fill does not count
         out_.four = least;
+        out_.bar = barKnown_ && !pure ? int(((beats_ - 1) % 4 + 4) % 4) : -1; // beats_ is the next one
         out_.phase = float(std::clamp(1 - (next_ - double(now_)) / period_, 0.0, 1.0));
         out_.bpm = float(60 * kHops / period_);
     }
-    out_.sure = sure_;
+    out_.sure = pure ? 0.f : sure_; // nobody is to go by a beat that is only reckoned
     if (fire > 0) {
         lastHit_ = now_;
         out_.hit = std::max(out_.hit, fire);
@@ -187,6 +165,28 @@ void Beats::hop()
         if (hits) hits->push_back({t, fire});
     }
     ++now_;
+}
+
+void Beats::lead(double period, double at, int bar, float sure)
+{
+    sure_ += (sure - sure_) * 0.5f;
+    if (sure < 0.25f || period < 20) { if (sure_ < 0.2f) ledFor_ = 0; return; }
+    const bool near = period_ > 0 && std::abs(period / period_ - 1) < 0.03;
+    if (!near) { usualK_ = usualS_ = heardK_ = heardS_ = {}; next_ = at; beats_ = 0; period_ = period; }
+    else {
+        period_ += (period - period_) * 0.6;
+        double off = at - next_; off -= period_ * std::round(off / period_);
+        next_ += std::abs(off) < 0.12 * period_ ? off * 0.6 : off;
+    }
+    while (next_ <= double(now_)) { next_ += period_; ++beats_; }
+    while (next_ > double(now_) + period_) { next_ -= period_; --beats_; }
+    if (bar >= 0) { // the beats are numbered so that every fourth is the first of its bar
+        const long long number = beats_ + (long long)std::llround((at - next_) / period_); // what the one at `at` is called now
+        const int off = int((((bar - number) % 4) + 4) % 4);
+        if (off) { beats_ += off; learnt_ += off * 4; fired_ += off * 4; std::rotate(usualK_.begin(), usualK_.end() - off * 4, usualK_.end()); std::rotate(usualS_.begin(), usualS_.end() - off * 4, usualS_.end()); heardK_ = heardS_ = {}; }
+        barKnown_ = true;
+    }
+    ledFor_ = 1800; // nine seconds
 }
 
 // How fast, and where: the comb of beats that the strokes of the last seconds fit best.

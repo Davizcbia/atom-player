@@ -1,6 +1,7 @@
 #pragma once
 #include "Beats.h"
 #include "Conductor.h"
+#include "Grid.h"
 #include "SongSound.h"
 #include <QString>
 #include <atomic>
@@ -15,6 +16,8 @@
 class Ear {
 public:
     ~Ear() { stop(); }
+    QString gridModel; // models/beat.onnx; before start()
+    std::atomic<bool> pure{true}; // only what is heard; else the beat is reckoned too (Beats)
     void start(); // the music program that sounds (Players.h)
     void stop();
     Features take(); // the numbers now; a beat is given once
@@ -42,6 +45,7 @@ private:
     QString state_ = QStringLiteral("off");
     // the listener's side
     Beats beats_{48000};
+    Grid grid_; bool gridAsked_ = false, purely_ = true; long long heardAll_ = 0, gridFrom_ = 0; // samples
     float l1_ = 0, l2_ = 0, m1_ = 0, m2_ = 0, h1_ = 0, sL_ = 0, sM_ = 0, sH_ = 0, sA_ = 0;
     int filled_ = 0;
     float long_ = 0;

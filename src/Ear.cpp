@@ -138,7 +138,7 @@ Features Ear::take()
 {
     std::scoped_lock hold(lock_);
     const Features f = now_;
-    now_.hit = now_.kick = now_.snare = 0;
+    now_.hit = now_.kick = now_.snare = now_.hat = 0;
     now_.onBeat = false;
     return f;
 }
@@ -194,7 +194,7 @@ bool Ear::listen(unsigned long pid)
     l1_ = l2_ = m1_ = m2_ = h1_ = sL_ = sM_ = sH_ = sA_ = long_ = pL_ = pM_ = pH_ = pA_ = dL_ = dA_ = 0;
     filled_ = 0;
     { std::scoped_lock hold(lock_); ringN_ = 0; }
-    beats_.reset();
+    beats_.reset(); grid_.reset(); heardAll_ = gridFrom_ = 0;
     std::vector<float> mono;
     int turns = 0;
     static const float nothing = GetEnvironmentVariableW(L"ATOM_EAR", nullptr, 0) ? 1e-7f : 1e-4f; // tests play all but silently
@@ -241,6 +241,9 @@ bool Ear::listen(unsigned long pid)
 void Ear::feed(const float* mono, int frames, double start)
 {
     static const float aL = 1 - std::exp(-6.2831853f * 150 / kRate), aM = 1 - std::exp(-6.2831853f * 2500 / kRate), aH = 1 - std::exp(-6.2831853f * 5000 / kRate);
+    if (const bool p = pure.load(); p != purely_ || !gridAsked_) { purely_ = p; beats_.pure = p; gridAsked_ = true; if (!p && !gridModel.isEmpty()) grid_.open(gridModel.toStdWString()); grid_.reset(); gridFrom_ = heardAll_; }
+    if (!purely_ && grid_.ready()) { grid_.feed(mono, frames); Grid::Say g; if (grid_.take(g)) beats_.lead(g.period * 200, (g.at + double(gridFrom_) / kRate) * 200, g.bar, g.sure); }
+    heardAll_ += frames;
     beats_.feed(mono, frames);
     for (int i = 0; i < frames; ++i) {
         const float x = mono[i];
@@ -284,10 +287,12 @@ void Ear::hop(float low, float mid, float high, float all, double at)
     now_.hit = std::max(now_.hit, o.hit);
     now_.kick = std::max(now_.kick, o.kick);
     now_.snare = std::max(now_.snare, o.snare);
+    now_.hat = std::max(now_.hat, o.hat);
     now_.onBeat |= o.onBeat;
     now_.bpm = o.bpm;
     now_.sure = o.sure;
     now_.four = o.four;
+    now_.bar = o.bar;
     now_.level = long_;
     ring_[0][ringHead_] = low;
     ring_[1][ringHead_] = mid;

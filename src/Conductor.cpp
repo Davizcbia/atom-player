@@ -121,6 +121,7 @@ Scene Conductor::quietOne(bool drift) const
 }
 Scene Conductor::heavyOne() const
 {
+    if (due_ >= 0 && may(Scene(due_))) return Scene(due_);
     std::vector<Scene> all; // all that may come
     if (order_ == Order::Music) for (Scene s : placesOf(kind_)) if (may(s)) all.push_back(s);
     if (all.size() < 8) // any other order; or only a few were left on: then all of these, also those that do not go with the music
@@ -245,6 +246,11 @@ void Conductor::keepTime(double dt, const Features& f)
         pos_ += dt / beat;
         if (f.onBeat && f.hit > 0) pos_ += (std::round(pos_) - pos_) * 0.6;
         posTo_ = std::round(pos_);
+        // Where the bars are known every fourth beat of the clock is the first of one. It is put right only when nobody sees it: between two places, or after it was wrong for long.
+        if (f.bar >= 0) {
+            const int off = ((f.bar - int((long long)std::floor(pos_ + 0.02) % 4)) % 4 + 4) % 4; offBar_ = off ? offBar_ + dt : 0;
+            if (off && offBar_ > (cut_ >= 0 || !isBig(scene_) ? 0.7 : 6)) { pos_ += off; posTo_ += off; phrase_ += off; offBar_ = 0; }
+        }
     } else {
         if (f.hit > 0.3f && sinceHit_ > 0.2) posTo_ = std::min(posTo_, std::floor(pos_ + 0.5) + 1) + 1;
         pos_ += (posTo_ - pos_) * (1 - std::exp(-dt / 0.07));
@@ -287,6 +293,7 @@ void Conductor::enter(Scene s)
     if (isBig(s)) been_[been1_++ % 8] = int(s);
     if (isBig(s) && intro_ >= 6) nextMark(); // several artists, or a name and an emblem: in turn
     signBeats_ = 0;
+    if (domeOf(scene_) && !domeOf(s)) nextTurn(); // unseen; the next of the places has the next name
     if (forced_ < 0 && cut_ < 0 && !dark_ && sinceDrop_ > 0.1 && t_ > 1 && (s == Scene::Mark || scene_ == Scene::Mark || s == Scene::Screens || scene_ == Scene::Screens)) veil_ = 0.75;
     scene_ = s;
     age_ = 0;
@@ -302,7 +309,12 @@ void Conductor::enter(Scene s)
     if (const int w = domeOf(s)) { // out of the black, or with the drop, it is there at once; else it comes up over what was there
         const bool drop = sinceDrop_ < 0.1 && drops_ > 0;
         domeSwift_ = drop || (cut_ >= 0 && black_ > 0.6f) ? 0.02 : 0.45;
+        const bool from = look.dome && domeIn_ > 0.5f && look.dome != w;
         director_.enter(w, drop);
+        openFor_ = 0;
+        if (drop && from) director_.over(0.42); // the place before comes at us and is gone past
+        else if (drop) { openFor_ = 0.42; openAt_ = 0; openOver_ = true; }
+        else if (domeSwift_ < 0.1) { openFor_ = 0.6; openAt_ = -1e9; openOver_ = false; } // with the light
         if (domeIn_ < 0.02f || domeSwift_ < 0.1) look.dome = w;
     }
     phrase_ = std::round(pos_);
@@ -317,7 +329,8 @@ void Conductor::newSong(int logos, int genre, bool clear)
     const bool hasLogo = logos > 0;
     marks_ = logos;
     clear_ = clear;
-    look.markPick = 0;
+    look.markPick = look.domePick = 0;
+    turnAge_ = 0;
     signBeats_ = 0;
     genre_ = genre;
     listened_ = 0;
@@ -350,21 +363,86 @@ void Conductor::dome(double dt, const Features& f)
     if (here && !domeReady_) { here = 0; domeLate_ = true; } // asked for by hand before it is made: the cover stands there until then
     else if (domeLate_) { domeLate_ = false; if (here) director_.enter(here, false); }
     if (here && look.dome != here) { if (domeIn_ > 0.02f && domeSwift_ > 0.1) domeIn_ = towards(domeIn_, 0, dt, 0.10); else look.dome = here; }
-    if (look.dome == here || !here) domeIn_ = here ? std::min(1.f, domeIn_ + float(dt / domeSwift_)) : cut_ >= 0 && black_ > 0.9f ? 0.f : std::max(0.f, domeIn_ - float(dt / 0.7));
+    if (look.dome == here || !here) domeIn_ = here ? std::min(1.f, domeIn_ + float(dt / domeSwift_)) : cut_ >= 0 && black_ > 0.9f ? 0.f : std::max(0.f, domeIn_ - float(dt / (sinceDrop_ < 0.8 ? 0.6 : 1.1)));
     if (!here && domeIn_ <= 0) look.dome = 0;
     if (here) {
         DomeDirector::Moment m;
-        m.dt = dt; m.beat = pos_; m.hit = f.hit; m.kick = f.kick; m.snare = f.snare; m.sure = f.sure; m.bass = f.bass; m.mid = f.mid; m.high = f.high;
+        m.dt = dt; m.beat = pos_; m.hit = f.hit; m.kick = f.kick; m.snare = f.snare; m.hat = f.hat; m.sure = f.sure; m.bass = f.bass; m.mid = f.mid; m.high = f.high;
         m.loud = fast_; m.slow = slow_ * (1 - 0.4f * calm_); m.build = build_; m.dark = dark_; m.dropped = domeDrop_; m.gentle = kind_ == Kind::Soft; m.mild = mild_;
         m.fade = 1 - black_; m.yaw = userYaw_; m.pitch = userPitch_; m.zoom = userZoom_;
         const float p[3][3] = {{cover_[0].x(), cover_[0].y(), cover_[0].z()}, {cover_[1].x(), cover_[1].y(), cover_[1].z()}, {cover_[2].x(), cover_[2].y(), cover_[2].z()}};
         director_.colours(p, colourful_);
         director_.step(m);
+        // In one of these places one stays long: every sixteen seconds, with a bar, the next name or mark takes the place of the last. Not while something is about to happen.
+        turnAge_ += dt;
+        const double bar = std::floor(pos_ / 4);
+        if (bar != turnBar_ && turnAge_ > (kind_ == Kind::Soft ? 22 : 15) && age_ > 9 && cut_ < 0 && !dark_ && build_ < 0.15f && sinceDrop_ > 5 && toLoud_ > 4) nextTurn();
+        turnBar_ = bar;
     }
     domeDrop_ = false;
     const float x = domeIn_;
     look.domeOn = look.dome ? x * x * (3 - 2 * x) : 0.f;
+    if (openFor_ > 0 && here) {
+        if (openAt_ < 0 && cut_ < 0) openAt_ = 0; // the black ended some other way: a drop, another song
+        openAt_ += dt;
+        const double a = std::clamp(openAt_ / openFor_, 0.0, 1.0);
+        director_.shot.open = float(1 - (1 - a) * (1 - a));
+        director_.shot.over = openOver_ ? 1.f : 0.f;
+        if (a >= 1) openFor_ = 0;
+        else if (openOver_) look.domeOn = std::min(look.domeOn, 0.998f); // the scene before is still drawn round it
+    }
     look.domeShot = &director_.shot;
+}
+
+// The last great part: one of the largest places that was not seen in this song yet.
+Scene Conductor::finale() const
+{
+    std::vector<Scene> good;
+    for (Scene s : {Scene::Portal, Scene::Gate, Scene::Crater, Scene::Vault, Scene::Hole, Scene::Galaxy, Scene::Planets, Scene::Cocoon, Scene::Warp, Scene::Fire}) {
+        bool seen = s == scene_; for (const auto& [k, at] : placeFor_) seen |= Scene(at) == s;
+        if (may(s) && !seen) good.push_back(s);
+    }
+    return good.empty() ? Scene(-1) : good[size_t((quint32(drops_ + palette_) + salt_) % good.size())];
+}
+
+// In a song one knows. What begins waits for its own stroke: the clock says about when, the ear says now.
+void Conductor::lead(const Features& f)
+{
+    led_ = !parts_.empty() && tuneAt_ >= 0 && !egg_;
+    partNow_ = -1; toLoud_ = 1e9;
+    if (!led_) return;
+    const double at = tuneAt_;
+    for (size_t i = 0; i < parts_.size(); ++i) {
+        const Part& p = parts_[i];
+        if (at >= p.from && at < p.to) partNow_ = int(i);
+        if (p.kind == Part::Loud && int(i) != begun_ && p.from > at - 0.6) toLoud_ = std::min(toLoud_, p.from - at);
+    }
+    if (begun_ >= 0 && (at < parts_[size_t(begun_)].from - 1 || at > parts_[size_t(begun_)].to + 1)) begun_ = -1; // it was put back, or is over
+    // what leads up to it
+    if (partNow_ >= 0 && parts_[size_t(partNow_)].kind == Part::Build && toLoud_ < 1e8) {
+        const Part& p = parts_[size_t(partNow_)]; const double in = std::clamp((at - p.from) / std::max(1.0, p.to - p.from), 0.0, 1.0);
+        build_ = std::max(build_, float(0.12 + 0.86 * std::pow(in, 1.4)));
+    } else if (toLoud_ > 16) build_ = std::min(build_, 0.35f); // a fill, no build
+    for (size_t i = 0; i < parts_.size(); ++i) {
+        const Part& p = parts_[i];
+        if (p.kind != Part::Loud || int(i) == begun_ || at < p.from - 0.045 || at > p.from + 0.6) continue;
+        if (!((f.hit > 0.3f && (f.kick > 0 || f.snare <= 0 || at > p.from + 0.05)) || at > p.from + 0.22)) break; // (the last stroke of a roll is not yet it)
+        begun_ = int(i);
+        const bool rises = i == 0 || parts_[i - 1].kind != Part::Loud;
+        const auto known = placeFor_.find(p.alike);
+        due_ = p.last ? int(finale()) : known != placeFor_.end() ? known->second : -1;
+        if (forced_ >= 0 || !anyPlace()) due_ = -1;
+        if (rises || (due_ >= 0 && Scene(due_) != scene_ && age_ > 7)) drop();
+        else { flash_ = std::max(flash_, 0.35f); punch_ = std::max(punch_, 0.3f); }
+        due_ = -1;
+        if (isBig(scene_)) placeFor_.insert({p.alike, int(scene_)});
+        break;
+    }
+    // and where it is quiet for long the cover comes back
+    if (partNow_ >= 0 && partNow_ != quieted_ && forced_ < 0 && cut_ < 0) {
+        const Part& p = parts_[size_t(partNow_)];
+        if (p.kind == Part::Quiet && p.to - p.from > 11 && at > p.from + 0.6 && isBig(scene_) && (may(Scene::Form) || may(Scene::Drift))) { quieted_ = partNow_; part_ = partDrop_ = false; another(); enter(quietOne(false)); }
+    }
 }
 
 void Conductor::drop()
@@ -391,7 +469,7 @@ void Conductor::drop()
     ++palette_;
     hits_ = 0;
     // Another place, unless this one has only just come: then it goes off where it stands.
-    const bool stays = isBig(scene_) && scene_ != Scene::Mark && (age_ < (scene_ == Scene::Screens ? 22 : domeOf(scene_) ? 45 : 10) || (part_ && partDrop_)); // the screens need longer to unfold; and a stroke in the middle of a drop is not another one
+    const bool stays = led_ ? due_ >= 0 && Scene(due_) == scene_ : isBig(scene_) && scene_ != Scene::Mark && (age_ < (scene_ == Scene::Screens ? 22 : domeOf(scene_) ? 45 : 10) || (part_ && partDrop_)); // the screens need longer to unfold; and a stroke in the middle of a drop is not another one
     if (scene_ == Scene::Screens && (stays || forced_ >= 0)) wall_.drop();
     if (!part_ || !partDrop_) partFor_ = 0;
     part_ = partDrop_ = true;
@@ -1015,9 +1093,10 @@ void Conductor::step(double dt, const Features& heard)
 
     judge(dt, f);
     keepTime(dt, f);
+    lead(f);
     const Manner& manner = mannerOf(kind_);
     // A roll, and then either a breath and a stroke, or a stroke with all of the bass: that was the build, this is the drop.
-    if (ready_ && f.hit > 0.4f && f.bass > 0.5f && fast_ > 0.6f && sinceDrop_ > 12 && kind_ != Kind::Soft && !dark_
+    if (!led_ && ready_ && f.hit > 0.4f && f.bass > 0.5f && fast_ > 0.6f && sinceDrop_ > 12 && kind_ != Kind::Soft && !dark_
         && (gaps_[0] > std::max(1.7 * rollGap_, 0.2) || (low_ < 0.45f && f.bass > 0.75f))) { ready_ = false; rollFor_ = 0; drop(); }
 
     // A sudden silence in loud music is the breath before the drop: go dark and wait.
@@ -1025,8 +1104,9 @@ void Conductor::step(double dt, const Features& heard)
     quiet_ = silent ? quiet_ + dt : 0;
     // Only when it stops at once: music that fades away over seconds is no breath.
     recent_ = std::max(loud, recent_ * float(std::exp(-dt / 0.8)));
-    if (!dark_ && quiet_ > 0.12 && recent_ > 0.45f) dark_ = true;
-    if (dark_ && fast_ > 0.5f && sinceDrop_ > 4) drop();
+    const double ahead = led_ ? toLoud_ : 0; // a breath in a song one knows is only a breath before a great part
+    if (!dark_ && quiet_ > 0.12 && recent_ > 0.45f && ahead < 4) dark_ = true;
+    if (dark_ && fast_ > 0.5f && sinceDrop_ > 4 && !led_) drop();
     again_ = dark_ && !silent ? again_ + float(dt) : 0;
     if (again_ > 0.35f) dark_ = false; // the music only faded: come back gently
     // The other kind: no silence, only the bass is taken away for some seconds and then falls back in.
@@ -1037,7 +1117,7 @@ void Conductor::step(double dt, const Features& heard)
     const bool gentle = kind_ == Kind::Soft;
     if (low_ < (gentle ? 0.12f : 0.25f) && slow_ > 0.3f) thin_ += dt;
     else if (low_ > 0.4f) {
-        if (low_ > 0.5f && thin_ > 1.8 && !dark_ && fast_ > (gentle ? 0.82f : 0.72f) && sinceDrop_ > 16) drop();
+        if (!led_ && low_ > 0.5f && thin_ > 1.8 && !dark_ && fast_ > (gentle ? 0.82f : 0.72f) && sinceDrop_ > 16) drop();
         else thin_ = std::max(0.0, std::min(thin_, 6.0) - dt * 5); // one stray kick does not end the wait
     }
 
@@ -1059,7 +1139,7 @@ void Conductor::step(double dt, const Features& heard)
             opened_ = true;
         } else if (opened_) { // from the mark to wherever the music is by now
             opened_ = false;
-            enter(places && (slow_ > 0.66f || !quiet) ? heavyOne() : quietOne(slow_ > 0.4f));
+            enter(places && (slow_ > 0.66f || !quiet) && (!led_ || !quiet || (partNow_ >= 0 && parts_[size_t(partNow_)].kind >= Part::Loud)) ? heavyOne() : quietOne(slow_ > 0.4f));
         } else {
         // A place, once it has come, is there for a while. Some quiet seconds only turn it down (calm_); when the quiet
         // lasts the cover comes back, and after it another place, never the same one again.
@@ -1068,12 +1148,12 @@ void Conductor::step(double dt, const Features& heard)
         calmFor_ = calm ? calmFor_ + dt : std::max(0.0, calmFor_ - 3 * dt);
         if (cut_ < 0) {
             if (isHeavy) {
-                if ((calmFor_ > 7 && age_ > 10 && quiet && !part_) || !places) { another(); enter(quietOne(false)); }
+                if ((calmFor_ > 7 && age_ > 10 && quiet && !part_ && !led_) || !places) { another(); enter(quietOne(false)); }
             } else {
                 const bool low = slow_ < (scene_ == Scene::Form ? 0.46f : 0.36f);
                 if (!quiet || (places && !may(scene_) && quietOne(false) == scene_)) enter(heavyOne());
                 else if (!may(scene_) && quietOne(false) != scene_) enter(quietOne(false)); // it was just switched off
-                else if (places && slow_ > enough && calmFor_ <= 0 && age_ > 4 && (dropped_ || loudFor_ > 5)) enter(heavyOne()); // a build is not yet the drop
+                else if (places && slow_ > enough && calmFor_ <= 0 && age_ > 4 && (dropped_ || loudFor_ > 5) && (!led_ || (partNow_ >= 0 && parts_[size_t(partNow_)].kind == Part::Middle && toLoud_ > 12))) enter(heavyOne()); // a build is not yet the drop
                 else if (scene_ == Scene::Form ? !low && calmFor_ <= 0 : low) { if (age_ > 6) enter(quietOne(scene_ == Scene::Form)); }
             }
         }
@@ -1082,12 +1162,13 @@ void Conductor::step(double dt, const Features& heard)
         // So: never in a loud part (part_), only in one that will not end; else not before 24 s, then at the first beat that is left out (or after 50 s).
         const bool gap = pulse_ < 0.45f, held = part_;
         const double stay = scene_ == Scene::Screens || domeOf(scene_) ? std::max(34.0, manner.stay) : manner.stay, most = scene_ == Scene::Screens || domeOf(scene_) ? 60 : manner.most; // (one has to have time to look round there)
-        if (isBig(scene_) && cut_ < 0 && places && (!may(scene_) || calmFor_ < 1.5) && (!may(scene_) || (held ? partFor_ > 100 && age_ > 100 && gap : build_ < 0.2f && ((age_ > stay && gap) || age_ > most)) || (scene_ == Scene::Sand && sand_ > 9))) {
+        if (isBig(scene_) && cut_ < 0 && places && (!led_ || !may(scene_) || toLoud_ > 14) && (!may(scene_) || calmFor_ < 1.5) && (!may(scene_) || (held ? partFor_ > 100 && age_ > 100 && gap : build_ < 0.2f && ((age_ > stay && gap) || age_ > most)) || (scene_ == Scene::Sand && sand_ > 9))) {
             hits_ = 0;
             if (!held || !may(scene_) || scene_ != Scene::Sand) { another(); ++palette_; } // the sand has run out in the middle of it: it begins again
             next_ = held && may(scene_) && scene_ == Scene::Sand ? scene_ : heavyOne();
             if (next_ != scene_ || scene_ == Scene::Sand) {
                 cut_ = 0;
+                if (domeOf(scene_) && domeOf(next_)) nextTurn();
                 shown_ = false;
                 if (next_ == scene_) age_ = sand_ = 0;
             } else age_ = 1; // the only one there is: it stays, in other colours
@@ -1226,8 +1307,10 @@ void Conductor::step(double dt, const Features& heard)
         if (shown_ && !manner.cuts && cut_ > 2.1) { // soft music: it comes up slowly
             cut_ = -1;
             slowly_ = 1;
+            openAt_ = 0; if (openFor_ > 0) openFor_ = 1.8;
         }
         if (shown_ && manner.cuts && cut_ > 0.75 && (f.hit > 0.45f || cut_ > 1.5)) { // there it is, with the beat
+            openAt_ = 0;
             cut_ = -1; // the black goes in a quarter of a second, the new place grows out of it (it used to be there at once)
             look.world = shapeOf(scene_) ? (grows(scene_) ? 0.12f : 0.35f) : 0.f;
             accent_ = grows(scene_) ? 0.8f : 1.1f;
@@ -1292,7 +1375,8 @@ void Conductor::step(double dt, const Features& heard)
     look.sparkEven = towards(look.sparkEven, to.sparkEven, dt, ease);
     look.floorGlow = towards(look.floorGlow, to.floorGlow, dt, 0.3);
     look.glow = towards(look.glow, to.glow + f.bass * 0.25f, dt, 0.15);
-    look.twinkle = towards(look.twinkle, to.twinkle + f.high * 0.6f, dt, 0.1);
+    hatNow_ = std::max(hatNow_ * float(std::exp(-dt / 0.07)), 0.8f * f.hat); // a hat lights single grains here and there
+    look.twinkle = towards(look.twinkle, to.twinkle + f.high * 0.6f, dt, 0.1) + 0.5f * (hatNow_ - hatWas_); hatWas_ = hatNow_;
     for (int k = 0; k < 3; ++k) look.tintColor[k] = towards(look.tintColor[k], tint[k], dt, 0.2);
     const QVector3D other = lead[1];
     for (int k = 0; k < 3; ++k) look.hotColor[k] = towards(look.hotColor[k], other[k], dt, 0.3);

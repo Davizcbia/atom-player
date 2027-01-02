@@ -50,6 +50,7 @@ struct CoverData {
     std::vector<Logo> logos; // put in by main.cpp: the artists' own, shown in turn, or the lettering on the cover (Letters.h)
     Signs signs;
     std::shared_ptr<DomeDress> dress; // for the places after the Sphere shows; put in by main.cpp
+    std::shared_ptr<struct DomeTurns> turns; // and whose name, which mark comes after that, in turn
     QImage picture; // the cover itself, for the place where screens show it; put in by main.cpp
     bool realDepth = false, layered = false; // layered: somebody or something clearly stands in front
     QString note;

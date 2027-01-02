@@ -14,6 +14,9 @@ struct DomeShot {
     float lamp[8][4] = {}, glow[8][4] = {};
     float haze[3] = {}, bloom = .10f, fade = 1, grains = 1;
     float gate[4] = {1, 1, 1, 0};    // what is lit: the solid lights, their light in the air, the grains (these follow a sixtieth of a second later); how white the grains are
+    float pass = 0, dive = 0;        // it has just come out of another place without going black: what is left of that, from 1 to 0; how far that comes at us meanwhile
+    float open = 1, over = 0;        // how far it has opened out of the middle (1: all of it); what is round it meanwhile: 0 black, 1 the scene before
+    float hat = 0;                   // a hat: single grains flash up
     float beat2[4] = {9, 0, .06f, .21f}; // the drum before it: how long since, how hard; how long the grains take to fly out, and to come back
     float beat[4] = {0, 9, 0, 0};    // the beat: how strong just now, how long since it struck, how hard it struck
 };

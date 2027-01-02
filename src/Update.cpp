@@ -37,7 +37,7 @@ bool allowed(const QString& p)
     if (p.size() > 200 || !plain.match(p).hasMatch() || p.contains(QLatin1String(".."))) return false;
     for (const QString& one : p.split('/')) if (one.endsWith('.') || one.endsWith(' ')) return false; // Windows would drop it
     const QString first = p.section('/', 0, 0).toLower();
-    return first != QLatin1String("settings.ini") && first != QLatin1String("logos") && first != QLatin1String("update") && !first.endsWith(QLatin1String(".log"));
+    return first != QLatin1String("settings.ini") && first != QLatin1String("logos") && first != QLatin1String("update") && first != QLatin1String("songs") && !first.endsWith(QLatin1String(".log"));
 }
 bool putAway(const QString& from, const QString& to)
 {

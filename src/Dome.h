@@ -18,6 +18,14 @@
 // statue: the giant's grains; high, foot: how large his picture is in the place, and where its lower edge.
 struct DomeDress { QImage cover; std::vector<float> name, statue; float wide = 6, high = 6, foot = -3.4f; int many = 0, shows = 0; bool sign = false; /* the statue is not the name itself: this may hang over it */ QString note; };
 
+// A song has several names and marks to show: everybody's who made it, a name and an emblem, who stands on the cover. One after the other; what is needed to make each of them (dress()).
+struct DomeTurns {
+    struct Turn { QImage sign, emblem; QString name; bool mark = false; }; // mark: the emblem stands there, also where the cover has somebody
+    QImage cover; std::vector<float> body; int field = 0; bool clear = false;
+    std::vector<Turn> list;
+    std::shared_ptr<DomeDress> made(size_t k) const;
+};
+
 class Dome {
 public:
     bool init(QRhi* rhi, QRhiRenderPassDescriptor* finalPass);
@@ -29,9 +37,12 @@ public:
     void step(QRhiResourceUpdateBatch*& u);   // hands them to the card a piece at a time; call it with every picture
     bool all() const { for (int k = 1; k < DomeShot::Many; ++k) if (!there_[size_t(k)]) return false; return true; }
     using Dress = DomeDress;
-    static Dress dress(const QImage& cover, const std::vector<float>& body, int field, bool clear, const QString& name, const QImage& sign = {}, const QImage& emblem = {}); // any thread. sign, emblem: the artist's lettering and mark, bright on black; may be missing
+    static Dress dress(const QImage& cover, const std::vector<float>& body, int field, bool clear, const QString& name, const QImage& sign = {}, const QImage& emblem = {}, bool lettered = false); // any thread. lettered: the name stands there, though the cover has somebody. sign, emblem: the artist's lettering and mark, bright on black; may be missing
+    // The name, the mark, who stands there: others come when several made the song, or one has a name and an emblem. While one sees the place the old one goes into dust first.
     void take(Dress d) { dress_ = std::move(d); newDress_ = true; dressing_ = 0; }
     void warm();                              // with every picture while none of the places is seen
+    double tookMs = 0; // how long its pictures took to be made, the last time; for checking
+    void rest(double dt); // every picture while none of them is seen
     void prepare(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& u, const DomeShot& s, const Output& out, float alpha);
     void draw(QRhiCommandBuffer* cb);
     QRhiTexture* picture() const { return hdr_.get(); } // the place as it is, before its glow: light itself
@@ -43,13 +54,16 @@ public:
     static constexpr int kName = 96 * 1024;   // at the end of every place's grains: those of the name
 
 private:
+    double idleFor_ = 0; bool resting_ = false;
     template <class T> using Own = std::unique_ptr<T>;
     bool make();
     bool bindPlace(int which);
+    bool bindMix(const QSize& past);
     QRhi* rhi_ = nullptr;
     QRhiRenderPassDescriptor* finalPass_ = nullptr;
     QSize inner_, out_, pic_;
-    int wanted_ = 0, still_ = 0, warm_ = 0, here_ = 0; // still_: pictures since the size changed; warm_: how many places have their shaders ready
+    int wanted_ = 0, still_ = 0, warm_ = 0, here_ = 0, passes_ = 0; // passes_: the place that is just coming out of the one in past_; still_: pictures since the size changed; warm_: how many places have their shaders ready
+    int unseen_ = 9; float whole_ = 1; bool worn1_ = false; // pictures since one of the places was seen; how much of the name is together; the song's things were put in once
     bool asked_ = false, drawn_ = false, field_ = false, newDress_ = false;
     Dress dress_;
     std::array<std::future<Place>, DomeShot::Many> coming_;
@@ -64,7 +78,7 @@ private:
     Own<QRhiBuffer> u_, finalU_, sum_;
     std::vector<Own<QRhiBuffer>> downU_, upU_;
     Own<QRhiSampler> linear_, near_, round_, mips_;
-    Own<QRhiTexture> fa_, fb_, cover_, solid_, deep_, grains_, hdr_;
+    Own<QRhiTexture> fa_, fb_, cover_, solid_, deep_, grains_, hdr_, past_; // past_: the last picture of the place before; only as large as that when the place has another one to go on in
     Own<QRhiRenderBuffer> manyC_, manyD_, depth_;
     std::vector<Own<QRhiTexture>> mip_;
     Own<QRhiTextureRenderTarget> solidRt_, hdrRt_;

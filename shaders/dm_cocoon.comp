@@ -26,6 +26,11 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
     if (q == 14u) { p.y += .10 * bump(vec3(p.xz * .05, .2)) + .03 * h.x; float near = smoothstep(-24., -29., p.z); p += (h.yzw - .5) * vec3(.2, .45 * h.y, .2); col = mix(own, mix(red, orange, h.z), .3 * (1. - a.y)) * (c.w * .35 + near * a.x * .55) * (.12 + h.w * h.w); R = .020 + .008 * h.y; return true; }
     if (q == 15u) { // a heap of falling sparks at each side
         if (c.y < .003) return false; float side = h.x < .5 ? -1. : 1., ang = k.own * 3.1416, r = 3.7 * sqrt(k.tone); vec2 o = vec2(cos(ang) * r, sin(ang) * r * 1.15); float s = fract(h.y + t * .22 * (.6 + .7 * h.z)); p = vec3(side * 15.6 + o.x, G0 + o.y * (1. - s) , -29. + (h.w - .5) * 2.5); p += fold(p, .10, .12, vec3(0, -t * .01, 0)); col = pale(h) * c.y * smoothstep(0., .1, s) * (.12 + 1.0 * h.w * h.w * h.w); R = .022 + .014 * h.z * h.z; return true; }
+    if (q == 0u || q == 4u) { // who or what is in the door: of the same falling light (dm_gates.comp has the same)
+        float S = 5.5; p = vec3(k.p.x * S, G0 + .1 + k.p.y * S, -36. + k.p.z * .8); if (q == 0u && h.y > .70) return false; p += fold(p, .2, .05 + .2 * b.y, vec3(0, -t * .01, 0)); float lit = a.x + .5 * a.w, run = pow(.5 + .5 * cos(k.p.y * 6. + t * 1.6), 5.), far = 1.;
+        if (h.z > (q == 4u ? .76 : .92)) { float s = fract(h.y + t * .05 * (.6 + h.x)); p += stir(p, .08, vec3(0, t * .004, 0)) * 1.2 * s + vec3(k.p.x, -1.4 * h.x, .5) * s; p.y = max(p.y, G0); far = (1. - s) * smoothstep(0., .1, s) * 1.3; }
+        vec3 hue = mix(mix(gold, hot, .4), pale(h), .25 + .55 * a.y); if (q == 4u) { col = hue * d.z * far * (.14 + 1.0 * lit + .3 * run * (.2 + lit)) * (.05 + 1.3 * k.own * k.own) * (.2 + 1.2 * h.w * h.w); R = (.62 + .5 * h.y * h.y) * 36. / F; } else { col = mix(hue, pale(h), .4) * d.z * far * (.18 + .9 * lit + .6 * run * (.3 + lit)) * (.35 + .5 * k.tone) * (.3 + .9 * h.w); R = .66 * 36. / F; }
+        if (fract(u.tone[1].w) < .1) col *= .34; return true; }
     if (q == 8u || q == 12u) { // boards with the artist's lettering left dark in them
         if (c.z < .003) return false; float A = max(u.more.z, .3), side = h.x > .5 ? -1. : 1., run = 8.6, high = min(mix(2.4, 1.5, smoothstep(1.2, 4., A)), run * .94 / A), v = q == 12u ? .5 + k.p.x * high / run : k.p.x, y = k.p.y; if (q == 8u && k.tone > .9 && written(vec2((v - .5) * run / high, y)) > .25) return false; vec3 inner = vec3(side * 12.0, G0 + .25, -34.), outer = vec3(side * 15.4, G0 + .25, -26.5); p = side > 0. ? mix(inner, outer, v) : mix(outer, inner, v); p.y += y * high;
         if (q == 8u && k.tone < .9) p += (h.yzw - .5) * .5; p += fold(p, .1, .05, vec3(0, t * .008, 0)); col = pale(h) * c.z * (q == 12u ? .30 : k.tone * .65 * (.12 + .75 * h.y * h.y)); R = q == 12u ? .015 : .017 + .007 * h.z; return true; }
@@ -41,5 +46,5 @@ bool where(uint i, Kind k, vec4 h, int w, out vec3 p, out vec3 col, out float R)
 void main()
 {
     uint i = gl_GlobalInvocationID.x; if (float(i) >= u.size.z) return; Kind k = take(i); vec4 h = rnd(i, 3u); vec3 p, p0, c, c0; float R, R0;
-    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.5) p0 = p; dust(i, k.kind == 0u || k.kind == 12u, p0, p, R, max(c, 0.) * u.more.w, h.w, false);
+    if (!where(i, k, h, 0, p, c, R)) return; if (max(c.x, max(c.y, c.z)) < .004) return; if (!where(i, k, h, 8, p0, c0, R0)) p0 = p; if (dot(p - p0, p - p0) > 1.5) p0 = p; dust(i, k.kind == 0u || k.kind == 4u || k.kind == 12u, p0, p, R, max(c, 0.) * u.more.w, h.w, false);
 }

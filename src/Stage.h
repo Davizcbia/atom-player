@@ -1,4 +1,5 @@
 #pragma once
+#include "Calm.h"
 #include "Conductor.h"
 #include "Cover.h"
 #include "Screen.h"
@@ -68,6 +69,8 @@ public:
     // The start (sand.glsl): st is its time, shape how far what lies under the sand shows, seen how much of it is there yet.
     void setSand(bool on, float st = 0, float shape = 0, float seen = 1) { sand_[0] = on ? 1.f : 0.f; sand_[1] = st; sand_[2] = shape; sand_[3] = seen; }
     void frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& look, float dt, Over* over = nullptr);
+    void expectFilm() { filmWanted_ = true; } // the first easter egg may come: its planet (350 MB) is made ready, a little at a time. Until then nobody has to carry it
+    void setCalm(bool on) { if (on != calmly_) { calmly_ = on; if (!on) calm_.drop(); } } // fewer flashes (Calm.h)
     int count() const { return hold_.count; }
     QString error;
 
@@ -101,6 +104,8 @@ private:
     Own<QRhiBuffer> many_, simU_, drawU_, screenU_, finalU_; // many_: how many Hold::dots and Hold::hide hold
     Own<QRhiShaderResourceBindings> drawSrb_, fadeSrb_, downSrb_[5], glowSrb_, finalSrb_, alsoSrb_; // alsoSrb_: the solid things, for the glow
     Own<QRhiComputePipeline> sim_, paint_;
+    Calm calm_; bool calmly_ = false, filmWanted_ = false;
+    void show(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& look, float dt, Over* over);
     Own<QRhiGraphicsPipeline> draw_, mask_, fade_, down_, also_, sum_, final_;
     Own<QRhiSampler> sampler_;
     Own<QRhiTexture> accum_, level_[5], glow_, body_, logo_;

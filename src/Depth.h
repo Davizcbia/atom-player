@@ -19,6 +19,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> d_;
-    std::mutex lock_;
-    QString note_;
+    std::recursive_mutex lock_;
+    QString note_, model_;
+    bool asked_ = false;
 };

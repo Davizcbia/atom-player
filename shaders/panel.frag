@@ -28,7 +28,7 @@ layout(std140, binding = 0) uniform U { // lengths in points of the window
     vec4 from_;  // which one it is; seconds since a drop
     vec4 tilt;   // how the thrown picture hangs: turned about the upright, about the level
     vec4 turn;   // seconds since it was opened, since it was closed; can the picture be cut up
-    vec4 beam[41]; // each: how long, how bright, where its strip is cut
+    vec4 beam[41]; // each: how long, how bright, where its strip is cut, where its name stands
 } u;
 
 vec3 film(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -114,8 +114,9 @@ void main()
     bool cut = u.turn.z > 0.5 && u.turn.x < 1.0 && u.groups.w > 0.5, let = u.turn.z > 0.5 && u.turn.y < 0.7;
     float hand = cut ? smoothstep(0.50, 0.64, u.turn.x) : let ? 0.0 : 1.0; // from the slices to the beams
     if (cut || let) {
-        float t = cut ? u.turn.x : u.turn.y, e = cut ? ease(t / 0.52) : 1.0 - ease(t / 0.44), there = cut ? 1.0 - hand : 1.0 - smoothstep(0.36, 0.66, t);
+        float t = cut ? u.turn.x : u.turn.y, reach_ = min(all.x * 1.05, 620.0), e = cut ? ease(t / 0.52) : 1.0 - ease(t / 0.44), there = cut ? 1.0 - hand : 1.0 - smoothstep(0.36, 0.66, t);
         float dim = cut ? smoothstep(0.0, 0.07, t) * (1.0 - smoothstep(0.40, 0.78, t)) : smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.24, 0.60, t));
+        dim *= 1.0 - smoothstep(0.55, 1.05, p.x / reach_); // only the left of the picture is drawn in; the rest stays as it is
         vec4 s = vec4(0.0, 0.0, 0.0, u.screen.z > 0.5 ? 1.0 - pow(1.0 - 0.90 * dim, 2.2) : 0.90 * dim);
         for (int q_ = 0; q_ < 4; ++q_) {
             float g = float(q_), from = q_ == 0 ? 0.0 : q_ == 1 ? u.groups.x : q_ == 2 ? u.groups.y : u.groups.z, to = q_ == 0 ? u.groups.x : q_ == 1 ? u.groups.y : q_ == 2 ? u.groups.z : u.accent.w;
@@ -123,13 +124,14 @@ void main()
             if (k < from || k >= to) continue;
             float h = hash(vec2(k, 5.0)), dy = y - (k + 0.5) * step_, thick = mix(band, u.rows.w, e), late = 0.14 * h + 0.10 * abs(k / u.accent.w - 0.5);
             float in_e = cut ? ease((t - late) / 0.38) : 1.0 - ease((t - late * 0.7) / 0.34);
-            float end = mix(all.x * 1.05, max(u.beam[int(k)].x, 40.0), in_e);
-            float in_ = clamp((thick * 0.5 - abs(dy)) * one + 0.5, 0.0, 1.0) * clamp((end - p.x) * one + 0.5, 0.0, 1.0), move_ = 4.0 * in_e * (1.0 - in_e);
+            float end = mix(reach_, max(u.beam[int(k)].x, 40.0), in_e);
+            float in_ = clamp((thick * 0.5 - abs(dy)) * one + 0.5, 0.0, 1.0) * clamp((end - p.x) * one + 0.5, 0.0, 1.0), move_ = 1.3 * in_e * (1.0 - in_e), edge_ = smoothstep(0.0, 0.5, in_e);
             // A slice carries the whole width of the picture along, pressed together; the faster it goes the brighter it is.
             vec3 a = vec3(0.0);
-            for (int j = 0; j < 4; ++j) a += seen_now(clamp(vec2((p.x - float(j) * 9.0 * move_) / end, (k + 0.5 + dy / thick * 0.98) / u.accent.w), vec2(0.001), vec2(0.999)));
+            for (int j = 0; j < 4; ++j) a += seen_now(clamp(vec2((p.x - float(j) * 9.0 * move_) / end * reach_ / all.x, (k + 0.5 + dy / thick * 0.98) / u.accent.w), vec2(0.001), vec2(0.999)));
             a *= 0.25 * (1.0 + 1.3 * move_);
             a += (u.accent.rgb * 0.7 + 0.3) * (exp(-max(end - p.x, 0.0) / 5.0) * 1.1 * smoothstep(0.02, 0.2, move_) + 0.10 * move_);
+            in_ *= mix(1.0 - smoothstep(0.55, 1.0, p.x / reach_), 1.0, edge_); // where it begins there is no cut through the picture
             s = mix(s, vec4(shownAs(a), 1.0), in_ * there);
             s.rgb += shownAs((u.accent.rgb * 0.8 + 0.2) * 0.55 * move_ * exp(-max(p.x - end, 0.0) / 46.0) * step(end, p.x) * clamp((thick * 0.5 - abs(dy)) * one + 0.5, 0.0, 1.0) * there);
         }
@@ -168,7 +170,7 @@ void main()
             float come = cut || let ? 1.0 : smoothstep(0.0, 1.0, clamp(open * 1.9 - 0.9 * abs(k / u.accent.w - 0.35), 0.0, 1.0)); // one after the other when it opens
             float end = b.x * come * list, in_ = line(dy, u.rows.w, one) * clamp((end - p.x) * one + 0.5, 0.0, 1.0) * smoothstep(1.0, 9.0, end) * hand;
             come *= hand;
-            name *= 1.0 - smoothstep(330.0, 440.0, end);
+            name *= 1.0 - smoothstep(330.0, 440.0, b.w);
             bool on = abs(k - u.live.x) < 0.5;
             vec3 strip = on && u.live.y > 0.5 ? picture(k, vec2(0.08 + 0.84 * p.x / max(300.0, end), 0.5 + dy / 205.0)) : strip_of(k, vec2(0.08 + 0.84 * p.x / max(300.0, end), 0.5 + dy / max(u.rows.w, 1.0) * 0.9));
             float q_ = clamp(p.x / max(end, 1.0), 0.0, 1.0), head = exp(-max(end - p.x, 0.0) / 4.0), along = 0.30 + 1.25 * q_ * q_, soft = 1.0 - 0.72 * pow(min(1.0, abs(dy) / (u.rows.w * 0.5)), 2.2);
@@ -215,7 +217,7 @@ void main()
             }
             if (abs(k - u.shown.x) < 0.5) name *= 1.0 - seen; // its name stands on the picture
             // The names, each at the end of its beam.
-            float x = p.x - end - 12.0;
+            float x = p.x - b.w * (cut || let ? 1.0 : mix(0.75, 1.0, come)) - 2.0;
             if (x > 0.0 && x < u.page.w - 2.0 && p.x < u.card.x + mix(400.0, -2.0, seen)) {
                 vec4 w = texture(words, vec2(u.page.z + 2.0 + x, p.y) / u.page.xy) * name * list * come;
                 c = c * (1.0 - w.a) + w.rgb;
@@ -284,7 +286,7 @@ void main()
         vec3 c = vec3(0.0);
         float a = 0.0;
         for (int k = 0; k < 4; ++k) {
-            float long_ = 20.0 + 12.0 * u.button.z + 14.0 * (k == 0 ? u.second.w : k == 3 ? u.first.w : 0.5 * (u.first.w + u.second.w)) * (0.6 + 0.4 * sin(u.how.w * 3.0 + float(k) * 2.1)) + 5.0 * sin(float(k) * 1.9 + 0.6);
+            float long_ = 20.0 + 12.0 * u.button.z + 5.0 * (k == 0 ? u.second.w : k == 3 ? u.first.w : 0.5 * (u.first.w + u.second.w)) * (0.6 + 0.4 * sin(u.how.w * 3.0 + float(k) * 2.1)) + 5.0 * sin(float(k) * 1.9 + 0.6);
             float in_ = line(q.y + 10.5 - float(k) * 7.0, 3.0, one) * clamp((long_ - p.x + 14.0) * one + 0.5, 0.0, 1.0) * u.how.y;
             float head = exp(-max(long_ + 14.0 - p.x, 0.0) / 9.0);
             c = mix(c, mix(u.accent.rgb * 0.8, vec3(1.0), head), in_);

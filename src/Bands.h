@@ -3,16 +3,16 @@
 #include <array>
 #include <cmath>
 
-// Sound as eleven strengths, two hundred times a second: all that Beats (and the small network in it) ever gets to know.
+// Sound as seventeen strengths, two hundred times a second: all that Beats (and the small network in it) ever gets to know.
 // Used by the player and by tools/beattrain.cpp alike, so that the network hears just what it was taught with.
 struct Bands {
-    static constexpr int kCount = 11, kDeep = 3, kHops = 200;
+    static constexpr int kCount = 17, kDeep = 5, kHops = 200;
     using Frame = std::array<float, kCount>;
 
     explicit Bands(int rate = 48000) : hop(rate / kHops)
     {
-        static constexpr double at[kDeep] = {48, 80, 130}, wide[kDeep] = {62, 75, 100};
-        static constexpr double edge[kCount - kDeep + 1] = {190, 350, 600, 1100, 2000, 3500, 6000, 10000, 16000};
+        static constexpr double at[kDeep] = {45, 65, 92, 130, 180}, wide[kDeep] = {55, 62, 75, 90, 110};
+        static constexpr double edge[kCount - kDeep + 1] = {230, 330, 470, 680, 980, 1400, 2000, 2900, 4200, 6000, 8200, 11000, 16000};
         for (int k = 0; k < kDeep; ++k) {
             const double w = kTau * at[k] / rate;
             cos_[k] = std::cos(w); sin_[k] = std::sin(w);
@@ -95,22 +95,4 @@ private:
     std::array<float, kCount - kDeep> sum_{};
     Frame peak_{};
     int filled_ = 0;
-};
-
-// What the network looks at around a moment: every frame close to it, and the means of some stretches before.
-struct Sight {
-    static constexpr int kNear = 7, kFar = 4; // frames back to -6
-    static constexpr int kFrom[kFar] = {-9, -13, -20, -40}, kTo[kFar] = {-7, -10, -14, -21};
-    static constexpr int kBack = 40;          // frames needed before the moment
-    static constexpr int size(int ahead) { return (kNear + ahead + kFar) * Bands::kCount; }
-    template <class At> // at(k): the frame k after the moment
-    static void fill(At&& at, int ahead, float* out)
-    {
-        for (int k = 1 - kNear; k <= ahead; ++k) { const Bands::Frame& f = at(k); for (float v : f) *out++ = v; }
-        for (int r = 0; r < kFar; ++r) {
-            Bands::Frame m{};
-            for (int k = kFrom[r]; k <= kTo[r]; ++k) { const Bands::Frame& f = at(k); for (int b = 0; b < Bands::kCount; ++b) m[b] += f[b]; }
-            for (float v : m) *out++ = v / float(kTo[r] - kFrom[r] + 1);
-        }
-    }
 };

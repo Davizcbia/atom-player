@@ -1,4 +1,6 @@
 #pragma once
+#include "Notice.h"
+#include "Recall.h"
 #include "Stage.h"
 #include "Update.h"
 #include "Words.h"
@@ -42,6 +44,11 @@ struct Choices {
     int high = 1;     // how much of the screen's brightness the lights take: 0 little, 1 most, 2 all
     int wide = 1;     // colours beyond sRGB when the screen has them
     int flicker = 0;  // the places after the Sphere's shows: 0 the light only breathes with the beat, 1 the hard flicker of the shows
+    int guess = 0;    // the drums: 0 only what is heard, 1 with the beat reckoned too (Beats, Grid)
+    int remember = 1; // songs that were heard: their numbers are kept on this computer (Recall.h)
+    int calm = 0;     // fewer flashes: everything that is shown, whatever it is (Calm.h)
+    int warned = 0;   // the warning about flashing light was read (its version)
+    int shownHow = 0; // the side bar was opened once: nobody needs to be told any more
     int sand = 1;     // the sand that is blown away at the start
     // As the desktop's picture (Desk): the key that goes there and back, anywhere in Windows (RegisterHotKey's MOD_ numbers and
     // virtual key; 0: none), on which screen, whether it rests while a full-screen window covers it, whether it starts there.
@@ -59,6 +66,7 @@ struct Choices {
 class Panel : public Over {
 public:
     Choices choices;
+    Notice notice;                   // what is said before anything moves, and the hint to a new person
     std::function<void()> changed;   // something in choices
     std::function<void(int)> play;   // show this scene now; -1: go on by itself
     std::function<void()> desk;      // be the desktop's picture now
@@ -68,7 +76,7 @@ public:
     void stopRecording() { recording_ = -1; dirty_ = true; }
     void setKeyNote(int which, const QString& n) { if (n != keyNote_[which]) { keyNote_[which] = n; dirty_ = true; } }
     bool open() const { return open_; }
-    void setOpen(bool o) { if (o != open_ && tab_ == 0) (o ? openAt_ : closeAt_) = 0; (o ? closeAt_ : openAt_) = 9; open_ = o; seen_ = 0; dirty_ = true; }
+    void setOpen(bool o) { if (o && notice.warning()) return; if (o && !choices.shownHow) { choices.shownHow = 1; if (changed) changed(); } if (o != open_ && tab_ == 0) (o ? openAt_ : closeAt_) = 0; (o ? closeAt_ : openAt_) = 9; open_ = o; seen_ = 0; dirty_ = true; }
     void setTab(int t) { tab_ = t; dirty_ = true; }
     void setScreen(const QStringList& told) { if (told != told_) { told_ = told; dirty_ = true; } } // about the screen, to be read
     // What goes on: for the side bar's last lines, and for its light: the sound, the cover's colours; live: 1 Stage::blurred is this very picture, 2 Dome::picture is, 0 neither. hz: the screen's rate; battery: is there one at all, onIt: the computer runs on it and saves, saving: nothing was chosen by hand meanwhile.
@@ -80,6 +88,9 @@ public:
     enum Wish { Ask, Get, Put, Leave, Page, Back, Again }; // look now, download, install and start again, not this one, the page, the version before, this one after all
     std::function<void(int)> wish;
     void touch() { dirty_ = true; }
+    std::function<Shelf::Count()> shelf; std::function<void()> forget; // the songs that are kept: how many, all of them gone
+    void drums(float kick, float snare, float hat); // as they are heard: lamps on the page about hearing
+    void setSong(const QString& s) { if (s != song_) { song_ = s; if (tab_ == 5) dirty_ = true; } } // what is known of this one
     void step(double dt, const QSizeF& window, double ratio);
     // Each tells whether it was meant for the panel.
     bool move(const QPointF& at);
@@ -99,7 +110,7 @@ public:
 
 private:
     template <class T> using Own = std::unique_ptr<T>;
-    enum What { Close, Tab, Order_, All, None, Switch, Play, Auto, Preset, Mode, Fps, Rate, Many, Most, Sharp, Smooth, Thrift, Hdr, High, Wide, Sand, Flicker, DeskNow, KeyRecord, KeyOff, DeskScreen, DeskRest, DeskStart, Updates, Wished, Language };
+    enum What { Close, Tab, Guess, Remember, Forget, Order_, All, None, Switch, Play, Auto, Preset, Mode, Fps, Rate, Many, Most, Sharp, Smooth, Thrift, Hdr, High, Wide, Sand, Flicker, DeskNow, KeyRecord, KeyOff, DeskScreen, DeskRest, DeskStart, Updates, Wished, Language };
     struct Hit { QRectF at; What what; int which; };
     void paint();
     int pointed(const QPointF& in) const; // which of hits_
@@ -132,7 +143,7 @@ private:
     QRectF card() const;                          // the thrown picture
     int pointed_ = -1, shown_ = -1, before_ = -1; // places in kList: under the mouse, thrown now, thrown before it
     double cardY_ = -1, seenCard_ = 0, mix_ = 1, time_ = 0, kickAge_ = 9, kick_ = 0, kickWas_ = 0, page_ = 1, need_ = 0;
-    std::array<float, kShown> long_{}, light_{}, strip_{}; // how long, how bright; where in its picture the strip is cut
+    std::array<float, kShown> long_{}, light_{}, strip_{}, name_{}; // how long, how bright; where in its picture the strip is cut; where its name stands (that does not go with the music: one must be able to read it)
     QColor accent_{52, 188, 90};
     QImage atlas_;
     std::future<std::pair<QImage, std::array<float, kShown>>> coming_;
@@ -155,7 +166,7 @@ private:
     // Opening cuts the picture into as many slices as there are beams and draws them in to the left; closing lets them out again.
     double openAt_ = 9, closeAt_ = 9, dropAt_ = 9;  // seconds since; since a drop: then all the beams go through the whole window
     int dropsWas_ = -1;
-    bool whole() const { return burst_ >= 0 || openAt_ < 1 || closeAt_ < 0.7 || dropAt_ < 2; } // not only the left side is drawn on
+    bool whole() const { return burst_ >= 0 || openAt_ < 1 || closeAt_ < 0.7; } // not only the left side is drawn on
     double yaw_ = 0.2, pitch_ = 0;                  // how the thrown picture hangs in the air
     QRhiTexture* source_ = nullptr;
     Own<QRhiTexture> pictures_;
@@ -164,6 +175,7 @@ private:
     QPointF mouse_{-99, -99};
     QImage image_;
     QStringList told_;
+    QString song_; double lampAt_[3] = {9, 9, 9}; float lamp_[3] = {}; int forgetting_ = 0, strongly_ = 0; Shelf::Count count_; double counted_ = 9;
 
     QRhi* rhi_ = nullptr;
     QRhiRenderPassDescriptor* pass_ = nullptr;

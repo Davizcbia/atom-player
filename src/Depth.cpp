@@ -18,6 +18,7 @@ bool Depth::open(const QString& model)
     std::scoped_lock hold(lock_);
     if (!QFileInfo::exists(model)) { note_ = QStringLiteral("no model at %1").arg(model); return false; }
     try {
+        if (!asked_) { asked_ = true; model_ = model; note_ = QStringLiteral("model ready"); return true; } // read when it is needed: it weighs nearly 400 MB and is needed once for each cover
         d_ = std::make_unique<Impl>();
         Ort::SessionOptions so;
         so.SetIntraOpNumThreads(int(std::max(2u, std::thread::hardware_concurrency() / 2)));
@@ -38,6 +39,8 @@ bool Depth::open(const QString& model)
 bool Depth::estimate(const QImage& source, std::vector<float>& out)
 {
     std::scoped_lock hold(lock_);
+    struct Gone { Depth* d; ~Gone() { d->d_.reset(); } } gone{this}; // and given back at once
+    if (!d_ && asked_ && !open(model_)) return false;
     if (!d_ || !d_->session) return false;
     QElapsedTimer timer;
     timer.start();

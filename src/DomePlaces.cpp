@@ -98,7 +98,8 @@ void gate(Dome::Place& o)
     // ---- the veil the arch turns into: a wide low dome of red grains, thickest in the middle
     for (int k = 0; k < 170000; ++k) { const float a = (m.r() + m.r() + m.r()) / 1.5f - 1, x = a * 6.6f, top = 4.9f * std::sqrt(std::max(0.f, 1 - a * a)) - .3f, y = -3.25f + (top + 3.25f) * std::pow(m.r(), 1.35f); m.put(x, y, -13.3f + 1.6f * (m.r() - .5f), 5, 1 - .7f * std::abs(a), m.r()); }
     // ---- the ground, a shallow hill whose brow lies under the gate
-    for (int k = 0; k < 7800; ++k) { const float z = 13.5f - 6.6f * std::pow(m.r(), 2.6f), x = (m.r() - .5f) * 21 * z / 13.f; m.put(x, -3.26f + .02f * m.r(), -z, 7, m.r(), m.r()); }
+    // (It once ended where the recordings' picture does, and in a window one saw its edges when the camera went back: now it goes on far beyond, also for a wide screen. As many grains to a piece of it as before.)
+    for (int k = 0; k < 10200; ++k) { const float z = 13.5f - 6.6f * std::pow(1.3077f * m.r(), 2.6f), half = 2 + 1.05f * (z + 6); for (float n = half / (.8077f * std::max(z, 2.f)); n > m.r(); n -= 1) m.put((m.r() * 2 - 1) * half, -3.26f + .02f * m.r(), -z, 7, m.r(), m.r()); }
     // ---- in the air: clumps of grains, and single ones
     for (int c = 0; c < 115; ++c) { const float z = 7 + 11 * m.r(), x = (m.r() - .5f) * 2 * 1050 * z / F, y = -2.f * z / 13 + m.r() * 760 * z / F, wide = .06f + .13f * m.r(), tilt = 3.14f * m.r(), own = m.r(); const int n = 7 + int(24 * m.r()); for (int k = 0; k < n; ++k) { const float a = (m.r() + m.r() - 1) * wide * 1.7f, b = (m.r() + m.r() - 1) * wide * .55f; m.put(x + a * std::cos(tilt) - b * std::sin(tilt), y + a * std::sin(tilt) + b * std::cos(tilt), -z + b, 8, m.r(), own); } }
     for (int k = 0; k < 3600; ++k) { const float z = 5 + 18 * m.r(); m.put((m.r() - .5f) * 2 * 1150 * z / F, -3.f + m.r() * 760 * z / F + 1.2f, -z, 9, m.r(), m.r()); }
@@ -230,12 +231,13 @@ void cocoon(Dome::Place& o)
     for (int k = 0; k < 26000; ++k) { const int n = int(m.r() * 11); const bool spoke = n >= 1 && n <= 9 && m.r() < .16f; const float g = .62f + (3.1416f - 1.24f) * float(n) / 10, u = spoke ? 0.f : m.r(), out = spoke ? .1f + 1.5f * m.r() : 0.f, wide = 9.f - 2.f * u + out, top = 10.7f - 1.6f * u + out, c = std::cos(g + .012f * (m.r() - .5f)), s1 = std::sin(g); m.put((c < 0 ? -1.f : 1.f) * wide * std::pow(std::abs(c), .72f), kGround + (top - kGround) * std::pow(s1, .74f), -28.f - 5.5f * u, 19, m.r(), .2f); }
     for (int k = 0; k < 34000; ++k) m.put((m.r() * 2 - 1) * 7.f, 0, -37, 13, .2f, m.r()); for (int k = 0; k < 11000; ++k) m.put((k & 1 ? -1.f : 1.f) * (2.8f + .45f * std::pow(m.r(), 2.f)), 0, -36.8f, 13, .9f, m.r());
     for (int k = 0; k < 26000; ++k) { const float z = 25.5f + 11.5f * m.r(); m.put((m.r() * 2 - 1) * 10.5f, kGround, -z, 14, m.r(), m.r()); } for (int k = 0; k < 9000; ++k) { const float z = 6 + 28 * m.r(); m.put((m.r() - .5f) * 2 * 1200 * z / F, kGround, -z, 14, m.r(), m.r()); }
+    for (int k = 0; k < 36000; ++k) { const float z = 2 + 35 * std::sqrt(m.r()), x = (m.r() * 2 - 1) * 62; if (std::abs(x) > 10.5f) m.put(x, kGround, -z, 14, m.r(), m.r()); } // on to both sides, beyond the screen: from afar one saw it end
     for (int k = 0; k < 15000; ++k) m.put(0, 0, 0, 15, m.r(), m.r());
     for (int k = 0; k < 30000; ++k) { const float s = m.r(); m.put(m.r(), s < .62f ? -.16f + 1.36f * m.r() : 1.2f - std::log(1 - .97f * m.r()) * .9f, 0, 8, s < .62f ? 1.f : .4f, m.r()); } for (int k = 0; k < 2600; ++k) m.put(m.r(), k & 1 ? -.16f : 1.2f, 0, 8, 1, m.r());
     for (int k = 0; k < 90000; ++k) m.put(0, 0, 0, 16, m.r(), m.r());
     for (int k = 0; k < 90000; ++k) m.put(0, 0, 0, 17, m.r(), m.r());
     for (int k = 0; k < 3000; ++k) { const float z = 5 + 30 * m.r(); m.put((m.r() - .5f) * 2 * 1150 * z / F, (690 - 1080 * m.r()) * z / F, -z, 18, m.r(), m.r()); }
-    { const float z = 36.f, half = 2.7f, foot = kGround + .1f; auto v = [&](float u, float w) { return Dome::Vertex{(u * 2 - 1) * half, foot + (1 - w) * half * 2, -z, {3, 1, 0, 1.15f}, u, w}; }; for (const auto& q : {v(0, 0), v(0, 1), v(1, 0), v(1, 0), v(0, 1), v(1, 1)}) o.solid.push_back(q); }
+    { const float z = 36.3f, half = 2.75f, foot = kGround + .1f; auto v = [&](float u, float w) { return Dome::Vertex{(u * 2 - 1) * half, foot + (1 - w) * half * 2, -z, {3, 1, 2, 1.15f}, u, w}; }; for (const auto& q : {v(0, 0), v(0, 1), v(1, 0), v(1, 0), v(0, 1), v(1, 1)}) o.solid.push_back(q); }
 }
 
 // seven gates; when the nearest has gone by it is the furthest again.
@@ -255,7 +257,7 @@ void gates(Dome::Place& o)
     for (int k = 0; k < 90000; ++k) m.put(0, 0, m.r(), 13, m.r(), m.r());
     for (int k = 0; k < 74000; ++k) m.put(0, 0, 0, 15, m.r(), m.r());
     for (int k = 0; k < 52000; ++k) { const float s = m.r(); m.put(m.r(), s < .7f ? -.16f + 1.36f * m.r() : 1.2f - std::log(1 - .97f * m.r()) * .7f, 0, 8, s < .7f ? 1.f : .4f, m.r()); } for (int k = 0; k < 6000; ++k) m.put(m.r(), k & 1 ? -.16f : 1.2f, 0, 8, 1, m.r());
-    { const float z = 52.f, half = 4.7f, foot = kGround + .2f; auto v = [&](float u, float w) { return Dome::Vertex{(u * 2 - 1) * half, foot + (1 - w) * half * 2, -z, {3, 1, 0, 1.15f}, u, w}; }; for (const auto& q : {v(0, 0), v(0, 1), v(1, 0), v(1, 0), v(0, 1), v(1, 1)}) o.solid.push_back(q); }
+    { const float z = 52.f, half = 4.7f, foot = kGround + .25f; auto v = [&](float u, float w) { return Dome::Vertex{(u * 2 - 1) * half, foot + (1 - w) * half * 2, -z, {3, 1, 1, 1.15f}, u, w}; }; for (const auto& q : {v(0, 0), v(0, 1), v(1, 0), v(1, 0), v(0, 1), v(1, 1)}) o.solid.push_back(q); }
 }
 
 // Its land is worked out in dm_crater.comp; here only where its grains are.
@@ -488,16 +490,16 @@ static bool entire(const QImage& sq, QString& note, bool& scrap) // scrap: too l
     scrap = share < .10 || piece < .75; note = QStringLiteral("him: top %1, side %2, share %3, piece %4").arg(t, 0, 'f', 2).arg(s, 0, 'f', 2).arg(share, 0, 'f', 2).arg(piece, 0, 'f', 2); return ok;
 }
 
-Dome::Dress Dome::dress(const QImage& cover, const std::vector<float>& body, int field, bool clear, const QString& name, const QImage& sign, const QImage& emblem)
+Dome::Dress Dome::dress(const QImage& cover, const std::vector<float>& body, int field, bool clear, const QString& name, const QImage& sign, const QImage& emblem, bool lettered)
 {
     Dress d; bool whole = body.size() == 1, scrap = false;
     QImage c = cover.isNull() ? QImage(512, 512, QImage::Format_RGBA8888) : cover.convertToFormat(QImage::Format_RGBA8888); if (cover.isNull()) c.fill(Qt::transparent);
     const int side = std::max(c.width(), c.height()), n = 512; QImage sq(n, n, QImage::Format_RGBA8888); sq.fill(Qt::transparent); { QPainter p(&sq); p.setRenderHint(QPainter::SmoothPixmapTransform); p.drawImage(QRectF((side - c.width()) * .5 * n / side, (side - c.height()) * .5 * n / side, double(c.width()) * n / side, double(c.height()) * n / side), c); }
     if (clear && body.size() == size_t(field) * field * 4) {
         double x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1, heavy = 0, sum = 0;
-        for (int y = 0; y < n; ++y) { uchar* l = sq.scanLine(y); for (int x = 0; x < n; ++x) { // the field has the cover's own shape, its first row is at the bottom
+        for (int y = 0; y < n; ++y) { uchar* l = sq.scanLine(y); for (int x = 0; x < n; ++x) { // the field has the cover's own shape, its first row is the cover's upper edge
             const double cx = (double(x) + .5 - (side - c.width()) * .5 * n / side) / (double(c.width()) * n / side), cy = (double(y) + .5 - (side - c.height()) * .5 * n / side) / (double(c.height()) * n / side); if (cx < 0 || cy < 0 || cx >= 1 || cy >= 1) { l[x * 4 + 3] = 0; continue; }
-            const float away = body[(size_t(std::clamp(int((1 - cy) * field), 0, field - 1)) * field + size_t(cx * field)) * 4]; const double a = std::clamp((.012 - double(away)) / .03, 0.0, 1.0); l[x * 4 + 3] = uchar(l[x * 4 + 3] * a); if (a > .5) { heavy += 1; sum += x; x0 = std::min(x0, double(x)); x1 = std::max(x1, double(x)); y0 = std::min(y0, double(y)); y1 = std::max(y1, double(y)); } } }
+            const float away = body[(size_t(std::clamp(int(cy * field), 0, field - 1)) * field + size_t(cx * field)) * 4]; const double a = std::clamp((.012 - double(away)) / .03, 0.0, 1.0); l[x * 4 + 3] = uchar(l[x * 4 + 3] * a); if (a > .5) { heavy += 1; sum += x; x0 = std::min(x0, double(x)); x1 = std::max(x1, double(x)); y0 = std::min(y0, double(y)); y1 = std::max(y1, double(y)); } } }
         whole = entire(sq, d.note, scrap);
         if (x1 > x0 + 30 && y1 > y0 + 30) { const double s = std::max(x1 - x0, y1 - y0) * 1.08, mid = (x0 + x1) / 2, mx = std::clamp(.4 * mid + .6 * sum / std::max(1.0, heavy), std::min(mid, x1 + 4 - s / 2), std::max(mid, x0 - 4 + s / 2)) /* where most of him is, not half way between an outstretched wing and the other side */, foot = y1 + 6; QImage near(n, n, QImage::Format_RGBA8888); near.fill(Qt::transparent); QPainter p(&near); p.setRenderHint(QPainter::SmoothPixmapTransform); p.drawImage(QRectF(0, 0, n, n), sq, QRectF(mx - s / 2, foot - s, s, s)); p.end(); sq = near; }
     }
@@ -507,7 +509,7 @@ Dome::Dress Dome::dress(const QImage& cover, const std::vector<float>& body, int
     if (person) { // a dark picture is made brighter: he stands alone in the dark there
         std::array<int, 256> many{}; int all = 0; for (int y = 0; y < n; ++y) { const uchar* p = sq.constScanLine(y); for (int x = 0; x < n; ++x) if (p[x * 4 + 3] >= 128) { ++many[size_t((p[x * 4] * 3 + p[x * 4 + 1] * 6 + p[x * 4 + 2]) / 10)]; ++all; } }
         int high = 255, seen = 0; while (high > 40 && seen + many[size_t(high)] < all / 12) seen += many[size_t(high--)]; const double gain = std::clamp(205.0 / high, 1.0, 2.6); if (gain > 1.02) for (int y = 0; y < n; ++y) { uchar* p = sq.scanLine(y); for (int x = 0; x < n * 4; ++x) if (x % 4 != 3) p[x] = uchar(std::min(255.0, p[x] * gain)); } }
-    if (person && whole) { stands = sq; d.high = 6.7f; d.foot = -3.42f; d.sign = true; d.note += QStringLiteral("; the statue: him"); }
+    if (person && whole && !lettered) { stands = sq; d.high = 6.7f; d.foot = -3.42f; d.sign = true; d.note += QStringLiteral("; the statue: him"); }
     else if (!emblem.isNull()) { if (!person) sq = fitted(emblem, .80); d.sign = true; d.note += QStringLiteral("; the statue: the emblem"); stands = fitted(emblem, .98); d.high = 6.1f; const double w = std::max(emblem.width(), emblem.height()); d.foot = -3.25f - d.high * float(.5 - .49 * emblem.height() / w); }
     else { d.note += QStringLiteral("; the statue: the name"); const QImage word = !sign.isNull() ? sign : lettersOf(name); stands = fitted(word, .98); d.high = float(std::min(10.6, 3.4 * word.width() / std::max(1, word.height()))); d.foot = .45f - d.high / 2; }
     statue(d.statue, stands, true);
@@ -531,4 +533,11 @@ Dome::Dress Dome::dress(const QImage& cover, const std::vector<float>& body, int
     d.name.resize(size_t(kName) * 4, 0.f); for (int i = got; i < kName; ++i) { const quint32 w = 255u << 16; memcpy(&d.name[size_t(i) * 4 + 3], &w, 4); }
     lots(d.name, 1u << 11 | 1u << 12, 4);
     d.many = got; return d;
+}
+
+std::shared_ptr<DomeDress> DomeTurns::made(size_t k) const
+{
+    if (list.empty()) return {};
+    const Turn& t = list[k % list.size()];
+    return std::make_shared<DomeDress>(Dome::dress(cover, body, field, clear && !(t.mark && !t.emblem.isNull()), t.name, t.sign, t.emblem, t.mark));
 }

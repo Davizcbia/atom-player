@@ -132,7 +132,7 @@ struct Net {
             reply->deleteLater();
             if (ok) return data;
             if (status == 429 || status == 503) if (attempt < 4) { QThread::msleep(1500 + 1500 * attempt); continue; } // too many at once there: nobody waits for this, so later
-            const bool known = url.host() == QLatin1String("itunes.apple.com") || url.host() == QLatin1String("api.deezer.com") || url.host().endsWith(QLatin1String("theaudiodb.com")) || url.host().endsWith(QLatin1String("wikipedia.org")) || url.host().endsWith(QLatin1String("wikimedia.org")) || url.host().endsWith(QLatin1String("musicbrainz.org")) || url.host().endsWith(QLatin1String("fandom.com"));
+            const bool known = url.host() == QLatin1String("itunes.apple.com") || url.host().endsWith(QLatin1String("theaudiodb.com")) || url.host().endsWith(QLatin1String("wikipedia.org")) || url.host().endsWith(QLatin1String("wikimedia.org")) || url.host().endsWith(QLatin1String("musicbrainz.org")) || url.host().endsWith(QLatin1String("fandom.com"));
             if (known && (status == 0 || status == 429 || status >= 500)) { trouble = true; std::lock_guard<std::mutex> g(gate); resting()[url.host()] = nowMs() + 60000; } // an artist's site that is gone is no trouble of ours
             return {};
         }
@@ -614,18 +614,6 @@ QByteArray fetchCover(const QString& title, const QString& artist, QString* note
             if (!found.isEmpty()) { from = QStringLiteral("Apple (%1)").arg(shop); break; }
         }
         if (!found.isEmpty()) break;
-    }
-    // Deezer's open search, no key either.
-    if (found.isEmpty()) {
-        const QJsonObject o = net.json(QStringLiteral("https://api.deezer.com/search"), {{"q", QStringLiteral("artist:\"%1\" track:\"%2\"").arg(artistsOf(artist).value(artistsOf(artist).size() > 1 ? 1 : 0), title)}, {"limit", "15"}}, 1000, 5000);
-        for (const auto v : o.value(QLatin1String("data")).toArray()) {
-            const QJsonObject r = v.toObject();
-            if (!sameSong(title, artist, r.value(QLatin1String("title")).toString(), r.value(QLatin1String("artist")).toObject().value(QLatin1String("name")).toString())) continue;
-            const QString art = r.value(QLatin1String("album")).toObject().value(QLatin1String("cover_xl")).toString();
-            if (art.isEmpty()) continue;
-            found = net.get(QUrl(art), 8000, 8 << 20, 0);
-            if (!found.isEmpty()) { from = QStringLiteral("Deezer"); break; }
-        }
     }
     if (!found.isEmpty() && QImage::fromData(found).isNull()) found.clear();
     if (note) *note = found.isEmpty() ? (net.trouble ? QStringLiteral("cover: no answer") : QStringLiteral("cover: none found")) : QStringLiteral("cover: from ") + from;

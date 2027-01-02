@@ -42,6 +42,7 @@ void DomeDirector::enter(int which, bool byDrop)
 {
     if (which == DomeShot::Cocoon && byDrop) which = DomeShot::Gates; // the cocoon is seen from afar before a drop, with the drop one is in it
     which_ = which; next_ = 0; veil_ = 1; loud_ = 0; age_ = 0; drop_ = byDrop ? 0 : 99; for (Lamp& l : a_) l = {}; for (double& c : clock_) c = 0; std::fill(std::begin(v_), std::end(v_), 0.f); eye_ = 0; push_ = 0; std::fill(std::begin(lit_), std::end(lit_), 0.f); std::fill(std::begin(turn_), std::end(turn_), 0.f); std::fill(std::begin(aim_), std::end(aim_), 0.f); calm_ = 0; big_ = 0; build_ = 0; hush_ = 0; run_ = false; rest_ = .4; holdFor_ = 0; left_ = 0;
+    passFor_ = 0; grown_ = byDrop;
     clock_[2] = 99; clock_[0] = 40 + 60 * noise(int(t_ * 7), 3); clock_[1] = 200 * noise(int(t_ * 7), 5); tint_[0] = 1; tint_[1] = .97f; tint_[2] = 1; full_ = byDrop ? 1.f : full_;
 }
 
@@ -81,6 +82,7 @@ void DomeDirector::step(const Moment& heard)
     beat(m, real);
     const DomeShot begun = shot; const int was = which_; shot.which = which_; run(m); if (which_ != was) { shot = begun; shot.which = which_; run(m); } // it went over to its other place just now
     shot.fade *= veil_ * veil_ * (3 - 2 * veil_);
+    if (grown_) { grown_ = false; age_ = std::max(age_, 6.0); } // (after its first picture: with that the camera takes its place)
     // Who or what each place is about, how far away: the camera goes a little to and fro and keeps looking at it. (It once only went aside: everything stood left of the middle for the first half minute.)
     static const float kAim[DomeShot::Many][2] = {{0, 14}, {.13f, 13.7f}, {0, 36}, {0, 13.3f}, {0, 13.7f}, {0, 21}, {0, 36}, {0, 40}, {0, 20}, {0, 17}, {0, 40}, {0, 16.5f}, {0, 22}, {0, 40}, {0, 16}, {0, 27}};
     shot.eye[0] *= .5f; shot.aim[0] = kAim[which_][0]; shot.aim[1] = kAim[which_][1];
@@ -91,6 +93,7 @@ void DomeDirector::step(const Moment& heard)
     else if (struck_) { const float hard = (.45f + .65f * m.hit) * (.30f + .75f * full_) * (m.gentle ? .35f : 1.f) * (bar_ ? 1.15f : 1.f) * (1 - .6f * build_); if (hard > .8f * stroke_ * float(std::exp(-4 * strokeAge_))) { strokeAge_ = 0; stroke_ = hard; } }
     const double up1 = m.gentle ? .14 : .035, stay1 = m.gentle ? .12 : .07, down1 = m.gentle ? .55 : .17, on = strokeAge_ < up1 ? strokeAge_ / up1 : std::exp(-std::max(0.0, strokeAge_ - up1 - stay1) / down1);
     const float now1 = float(stroke_ * on * (1 - hush_)), air = 1 + (m.gentle || mild_ ? .10f : .30f) * full_ * (2.1f * std::min(now1, 1.3f) - 1);
+    hat_ = std::max(hat_ * float(std::exp(-dt / .07)), m.hat); shot.hat = hat_ * (1 - hush_);
     shot.beat[0] = now1; shot.beat[1] = float(wave_[0].age); shot.beat[2] = wave_[0].hard * (1 - hush_); shot.beat2[0] = float(wave_[1].age); shot.beat2[1] = wave_[1].hard * (1 - hush_); shot.beat2[2] = m.gentle ? .20f : .060f; shot.beat2[3] = m.gentle ? .60f : .21f;
     // the light in the air: a red or a yellow one is many times as bright to the eye as the blue it was measured in
     const float lum = .25f * tones_[0][0] + .65f * tones_[0][1] + .10f * tones_[0][2], dim = std::pow(std::min(1.f, .13f / std::max(lum, .02f)), .48f);
@@ -98,6 +101,7 @@ void DomeDirector::step(const Moment& heard)
     for (int c = 0; c < 3; ++c) shot.haze[c] *= air * dim;
     shot.eye[2] -= kAim[which_][1] * .004f * now1;
     if (run_) shot.beat[0] = .5f;
+    if (passFor_ > 0) { passAt_ += dt; shot.pass = std::max(.0011f, 1 - float(passAt_ / passFor_)); shot.dive = dive_; if (passAt_ >= passFor_) passFor_ = 0; }
     gates(m, real);
 }
 
@@ -159,10 +163,12 @@ void DomeDirector::run(const Moment& m)
     if (which_ == DomeShot::Gate) gate(m); else if (which_ == DomeShot::Vault) vault(m); else if (which_ == DomeShot::Giant) giant(m); else if (which_ == DomeShot::Bolt) bolt(m); else if (which_ == DomeShot::Pillars) pillars(m); else if (which_ == DomeShot::Cocoon) cocoon(m); else if (which_ == DomeShot::Gates) gates(m); else if (which_ == DomeShot::Crater) crater(m); else if (which_ == DomeShot::Silk) silk(m); else if (which_ == DomeShot::Lamps) lamps(m); else if (which_ == DomeShot::Planets) planets(m); else if (which_ == DomeShot::Neon) neon(m); else if (which_ == DomeShot::Nave) nave(m); else if (which_ == DomeShot::Fire) fire(m); else portal(m);
 }
 
-void DomeDirector::goOn(int which, bool drop)
+void DomeDirector::goOn(int which, bool drop, double over)
 {
+    const int from = which_;
     const float full = full_, level = level_, veil = veil_; const int loud = loud_; enter(which, drop); veil_ = veil; level_ = level; loud_ = loud; full_ = std::max(full, full_); age_ = 6; // nothing in it has to grow first
     if (which == DomeShot::Giant || which == DomeShot::Cocoon) loud_ = 0; // counted from here
+    passFor_ = over; passAt_ = 0; dive_ = from == DomeShot::Cocoon ? 2.6f : 0;
     if (drop) { big_ = 1; clock_[2] = 0; v_[6] = 1; v_[5] = 1; loud_ = 0; }
 }
 
@@ -237,7 +243,7 @@ void DomeDirector::giant(const Moment& m)
     const double dt = m.dt; DomeShot& s = shot; const float *R = s.tone[0], *O = s.tone[1]; (void)O; const float up = m.gentle ? .4f : .03f, stay = m.gentle ? .4f : .14f, down = m.gentle ? 1.6f : .30f;
     if (breaks(m, 32)) { big_ = 1; clock_[2] = 0; v_[6] = m.dropped ? 1.f : .5f; v_[0] = std::max(v_[0], .75f); v_[1] = std::max(v_[1], .55f); }
     // The colonnade in two lights: white lines round him when it is quiet and while it builds; in the long loud parts the lines are neon and we go through them.
-    if (bar_ && !next_ && build_ < .1f && full_ > .7f && (big_ ? clock_[2] > 13 : age_ > 9 && loud_ > 12)) { goOn(DomeShot::Neon, false); v_[6] = .55f; v_[5] = dice(9) > .5f ? 1.f : 0.f; return; }
+    if (bar_ && !next_ && build_ < .1f && full_ > .7f && (big_ ? clock_[2] > 13 : age_ > 9 && loud_ > 12)) { goOn(DomeShot::Neon, false, .45); v_[6] = .55f; v_[5] = dice(9) > .5f ? 1.f : 0.f; return; }
     clock_[2] += dt; clock_[0] += go_ * (.8 + .9 * full_); if (big_ && (clock_[2] > 24 || (clock_[2] > 9 && calm_ > 3))) big_ = 0;
     if (struck_) { const float w = .8f + .4f * m.hit; a_[0].hit(w); if (beats_ % 2 == 0) a_[1].hit(w); if (beats_ % 4 == 0) a_[2].hit(w); if (beats_ % 8 == 0) v_[5] = dice(3) > .4f ? 1.f : 0.f; }
     const float line = flash(a_[0], dt, up, stay, down), col = flash(a_[1], dt, up, stay, down * 1.3f), whirl = flash(a_[2], dt, .06f, .5f, 1.2f);
@@ -311,8 +317,8 @@ void DomeDirector::cocoon(const Moment& m)
 {
     const double dt = m.dt; DomeShot& s = shot; const float *R = s.tone[0], *O = s.tone[1]; s.horizon = 690; const float up = m.gentle ? .4f : .035f, stay = m.gentle ? .5f : .16f, down = m.gentle ? 1.8f : .32f;
     // In the recording one comes nearer all the time and is in it at last: a build flies us to its door, with the drop we are through (gates). Without a build it draws us in when it has been loud for a while.
-    if (breaks(m, 32)) { if (m.dropped) { goOn(DomeShot::Gates, true); return; } big_ = 1; clock_[2] = 0; v_[5] = 1; }
-    if (big_ && clock_[2] > 1.5) { goOn(DomeShot::Gates, true); return; }
+    if (breaks(m, 32)) { if (m.dropped) { goOn(DomeShot::Gates, true, .42); return; } big_ = 1; clock_[2] = 0; v_[5] = 1; }
+    if (big_ && clock_[2] > 1.2) { goOn(DomeShot::Gates, true, .95); return; } // nothing dropped: no cut, we fly in at its door
     clock_[2] += dt; if (big_ && (clock_[2] > 28 || (clock_[2] > 9 && calm_ > 3))) big_ = 0;
     if (struck_) { const float w = .8f + .4f * m.hit; if (full_ > .35f || beats_ % 2 == 0 || m.gentle) a_[0].hit(w); a_[1].hit(w); if (beats_ % 4 == 0) a_[2].hit(w); if (full_ > .5f ? beats_ % (mild_ ? 8 : 2) == 0 : beats_ % (mild_ ? 8 : 4) == 0) v_[5] = v_[5] > .5f ? 0.f : 1.f; }
     const float beat = flash(a_[0], dt, up, stay, down), quick = flash(a_[1], dt, up, stay, down * .8f), bar = flash(a_[2], dt, .05f, .3f, 1.1f);
@@ -342,13 +348,15 @@ void DomeDirector::gates(const Moment& m)
     const float beat = flash(a_[0], dt, up, stay, down), bar = flash(a_[1], dt, .05f, .3f, 1.0f); const double on = 1 - hush_; clock_[4] += dt;
     v_[1] = to(v_[1], v_[5] > .5f && full_ > .3f ? 1 : 0, dt, m.gentle ? .8 : calmer(.03)); v_[6] = to(v_[6], 0, dt, .8); v_[2] = to(v_[2], big_ ? 1 : 0, dt, big_ ? .1 : 1.2);
     v_[8] = to(v_[8], mild_ ? .45f + .55f * v_[10] : v_[10], dt, m.gentle ? .5 : calmer(.03)); v_[9] = to(v_[9], mild_ ? .45f + .55f * v_[11] : v_[11], dt, m.gentle ? .5 : calmer(.03)); // which side is lit: left, right, or both
+    clock_[1] += go_ * (.8 + 1.3 * full_); clock_[3] += go_ * (1 + full_); const double speed = m.gentle ? 1.1 : .9 + 2.6 * full_ + 2.0 * build_ + 13 * v_[6] * v_[6] + 1.6 * v_[2];
+    clock_[0] += glide_ * speed * (1 - .7 * hush_); if (clock_[0] >= 8.5) { const double n = std::floor(clock_[0] / 8.5); clock_[0] -= 8.5 * n; clock_[5] = std::fmod(clock_[5] + n, 42); for (int k = 0; k < 6; ++k) lit_[k] = lit_[k + 1]; lit_[6] = 0; } // one of them is behind us: what was the second is the first
     // the light of each: a wave from far to near with the beat
-    double L[7]; const double step = m.gentle ? .22 : .045, rest = (.05 + (mild_ ? .33 : .05) * full_ + .10 * bar) * (1 - .8 * build_); for (int k = 0; k < 7; ++k) { const double a = clock_[4] - (6 - k) * step, w = a < 0 ? 0 : a < up + stay ? std::min(1.0, a / up) : std::exp(-(a - up - stay) / (down * .5)); const double wave = v_[7] * w * (.35 + .75 * full_), all = v_[2] * (.14 + .80 * beat), creep = build_ * soft(double(k) / 7, double(k) / 7 + .2, 1.15 - build_) * .8; L[k] = std::max({rest, wave, all, creep}) * on; lit_[k] = std::max(float(L[k]), lit_[k] * float(std::exp(-dt / (hush_ > .3f ? .03 : m.gentle ? .7 : mild_ ? .26 : .11)))); L[k] = lit_[k]; } // what the last beat lit goes out in its own time
+    double L[7]; const double step = m.gentle ? .22 : .045, rest = (.05 + (mild_ ? .33 : .05) * full_ + .10 * bar) * (1 - .8 * build_); for (int k = 0; k < 7; ++k) { const double x = k - clock_[0] / 8.5 /* where it is by now */, a = clock_[4] - (6 - x) * step, w = a < 0 ? 0 : a < up + stay ? std::min(1.0, a / up) : std::exp(-(a - up - stay) / (down * .5)); const double wave = v_[7] * w * (.35 + .75 * full_), all = v_[2] * (.14 + .80 * beat), creep = build_ * soft(x / 7, x / 7 + .2, 1.15 - build_) * .8; L[k] = std::max({rest, wave, all, creep}) * on * soft(0, .8, 6 - x); lit_[k] = std::max(float(L[k]), lit_[k] * float(std::exp(-dt / (hush_ > .3f ? .03 : m.gentle ? .7 : mild_ ? .26 : .11)))); L[k] = lit_[k]; } // what the last beat lit goes out in its own time
     set(s.fx[0], L[0], L[1], L[2], L[3]); set(s.fx[1], L[4], L[5], L[6], v_[1]);
-    clock_[1] += go_ * (.8 + 1.3 * full_); clock_[3] += go_ * (1 + full_); const double speed = m.gentle ? 1.1 : .9 + 2.6 * full_ + 2.0 * build_ + 13 * v_[6] * v_[6] + 1.6 * v_[2]; clock_[0] = std::fmod(clock_[0] + glide_ * speed * (1 - .7 * hush_), 8.5);
     set(s.fx[2], (.65 + .85 * full_ + .3 * beat) * on, clock_[1], (.60 + 1.0 * full_) * on, (.10 + .55 * full_ + .45 * v_[2]) * on); set(s.fx[3], (.45 + .35 * beat) * on * soft(1, 4, age_), (.45 + .5 * full_) * on, (.55 + .35 * beat) * on, clock_[3]);
-    set(s.fx[4], v_[6] * v_[6] * .6, .25 + .30 * full_ + .30 * v_[2], .9, 0); set(s.fx[6], clock_[0], v_[8], v_[9], 0);
+    set(s.fx[4], v_[6] * v_[6] * .6, .25 + .30 * full_ + .30 * v_[2], .9, 0); set(s.fx[6], clock_[0], v_[8], v_[9], clock_[5]);
     double sum = 0; for (double l : L) sum += l / 7; const double w = v_[1]; set(s.lamp[0], 960, 640, 560, .75); for (int c = 0; c < 3; ++c) s.glow[0][c] = float(.060 * sum * (.40 * w + (1 - w) * (.55 * R[c] + .6 * O[c]))); s.glow[0][3] = 1.5f;
+    set(s.lamp[2], 960, 745, 190, 1.0); for (int c = 0; c < 3; ++c) s.glow[2][c] = float(.16 * sum * (.45 * w + (1 - w) * (.5 * R[c] + .6 * O[c]))); s.glow[2][3] = 1.3f; // round the one they lead to
     set(s.lamp[1], 960, 500, 1300, .8); for (int c = 0; c < 3; ++c) s.glow[1][c] = float(.036 * sum * (w * .55 * (c == 2 ? 1.08 : .95) + (1 - w) * (.6 * R[c] + .45 * O[c]))); s.glow[1][3] = 1.4f; for (int c = 0; c < 3; ++c) s.haze[c] = float(.0012 * R[c] + .004 * sum * w);
     push_ = to(push_, 0, dt, .15); if (struck_) push_ += kPush * .05f * m.hit; s.eye[2] = -push_; s.eye[0] = float(1.1 * std::sin(age_ * .16)); s.eye[1] = float(.35 * std::sin(age_ * .21)); s.bloom = .10f;
 }
@@ -440,18 +448,18 @@ void DomeDirector::planets(const Moment& m)
 void DomeDirector::neon(const Moment& m)
 {
     const double dt = m.dt; DomeShot& s = shot; const float *R = s.tone[0], *O = s.tone[1]; s.horizon = 700; const float up = m.gentle ? .4f : .035f, stay = m.gentle ? .4f : .12f, down = m.gentle ? 1.6f : .36f;
-    if (m.dropped) { goOn(DomeShot::Giant, true); return; } // the drop is his
-    if (age_ > 10 && bar_ && build_ > .12f && !big_) { goOn(DomeShot::Giant, false); return; } if (calm_ > 4 && age_ > 12) fadeTo(DomeShot::Giant);
+    if (m.dropped) { goOn(DomeShot::Giant, true, .25); return; } // the drop is his
+    if (age_ > 10 && bar_ && build_ > .12f && !big_) { goOn(DomeShot::Giant, false, .7); return; } if (calm_ > 4 && age_ > 12) fadeTo(DomeShot::Giant);
     if (breaks(m, 32)) { big_ = 1; clock_[2] = 0; v_[6] = m.dropped ? 1.f : .4f; v_[5] = v_[5] > .5f ? 0.f : 1.f; }
     clock_[2] += dt; if (big_ && (clock_[2] > 26 || (clock_[2] > 9 && calm_ > 3))) big_ = 0;
     if (struck_) { const float w = .75f + .45f * m.hit; a_[0].hit(w); if (full_ > .25f || beats_ % 2 == 0) { clock_[4] = 0; v_[7] = w; const float d = dice(3); v_[10] = d < .45f || big_ ? 0.f : d < .72f ? .9f : -.9f; } if (beats_ % 4 == 0) a_[1].hit(w); if (beats_ % 16 == 0) v_[5] = v_[5] > .5f ? 0.f : 1.f; }
     const float beat = flash(a_[0], dt, up, stay, down), bar = flash(a_[1], dt, .05f, .3f, 1.0f); const double on = 1 - hush_, in = std::min(1.0, age_ / 2.0);
     clock_[4] += dt; v_[1] = to(v_[1], v_[5], dt, m.gentle ? 1.2 : .18); v_[2] = to(v_[2], big_ ? 1 : 0, dt, big_ ? .2 : 1.6); v_[3] = to(v_[3], .10 + .35 * full_ + .55 * v_[2] - .1 * build_, dt, .6); v_[4] = to(v_[4], (mild_ ? .45f : 1.f) * v_[10], dt, m.gentle ? .5 : calmer(.04)); v_[6] = to(v_[6], 0, dt, .8);
-    clock_[1] += go_ * (.9 + 1.5 * full_ + 1.0 * v_[2]); clock_[3] += go_ * (1 + .8 * full_ + 1.5 * build_); clock_[0] = std::fmod(clock_[0] + glide_ * (.7 + 1.6 * full_ + 1.4 * build_ + 1.0 * v_[2] + 7 * v_[6] * v_[6]) * (1 - .7 * hush_) * (m.gentle ? .6 : 1), 7.5);
+    clock_[1] += go_ * (.9 + 1.5 * full_ + 1.0 * v_[2]); clock_[3] += go_ * (1 + .8 * full_ + 1.5 * build_); clock_[0] += glide_ * (.7 + 1.6 * full_ + 1.4 * build_ + 1.0 * v_[2] + 7 * v_[6] * v_[6]) * (1 - .7 * hush_) * (m.gentle ? .6 : 1); if (clock_[0] >= 7.5) { const double n = std::floor(clock_[0] / 7.5); clock_[0] -= 7.5 * n; clock_[5] = std::fmod(clock_[5] + n, 42); }
     const double run = 48 - clock_[4] * (m.gentle ? 26 : 120); // from the end of the hall to us in under half a second
     set(s.fx[0], (.26 + .24 * full_ + .55 * beat * full_ + .10 * bar) * on * in, run, clock_[4] < 2 && run > -8 ? (mild_ ? .55 : 1) * v_[7] * (.30 + .85 * full_) * on : 0, .9 * v_[6] + .10 * v_[2] * beat);
     set(s.fx[1], (.50 + .55 * full_ + .30 * beat * full_) * on * in * (1 - .5 * build_), clock_[1], v_[3], v_[2] * .6); set(s.fx[2], (.45 + .35 * bar + .30 * v_[2] + .4 * build_) * (1 - .9 * hush_) * in, (.55 + .55 * beat * (.3 + .7 * full_)) * on * soft(1, 3, age_), (.45 + .6 * full_) * on * in, v_[1]);
-    set(s.fx[3], (.35 + .5 * full_) * on * in, clock_[3], clock_[3], .25 + .5 * full_ + 1.2 * build_); set(s.fx[4], v_[6] * v_[6] * .6, v_[4], 0, 0); set(s.fx[6], clock_[0], 0, 0, 0);
+    set(s.fx[3], (.35 + .5 * full_) * on * in, clock_[3], clock_[3], .25 + .5 * full_ + 1.2 * build_); set(s.fx[4], v_[6] * v_[6] * .6, v_[4], 0, 0); set(s.fx[6], clock_[0], 0, 0, clock_[5]);
     constexpr bool own = true; const double w = v_[1]; float line[3], lamp[3]; for (int c = 0; c < 3; ++c) { static const float l0[3] = {.05f, .20f, 1.15f}, l1[3] = {1.05f, .05f, .85f}, g0[3] = {.14f, 1.f, .16f}, g1[3] = {.30f, .12f, 1.15f}; line[c] = own ? float(R[c] * (1 - w) + O[c] * w) : float(l0[c] * (1 - w) + l1[c] * w); lamp[c] = own ? O[c] : float(g0[c] * (1 - w) + g1[c] * w); }
     set(s.lamp[0], 960, 230, 420, 1.2); set(s.lamp[1], 960, 640, 1000, .7); set(s.lamp[2], 960, 930, 420, .3); for (int c = 0; c < 3; ++c) { s.glow[0][c] = float(.045 * s.fx[2][0] * lamp[c]); s.glow[1][c] = float(.022 * (s.fx[0][0] + .5 * s.fx[0][2] * std::exp(-clock_[4] * 5)) * line[c]); s.glow[2][c] = float(.035 * s.fx[2][0] * lamp[c]); } s.glow[0][3] = s.glow[2][3] = 1.4f; s.glow[1][3] = 1.6f;
     push_ = to(push_, 0, dt, .16); if (struck_) push_ += kPush * .05f * m.hit; s.eye[2] = -push_; s.eye[0] = float(1.5 * std::sin(age_ * .13)); s.eye[1] = float(.4 * std::sin(age_ * .17)); s.bloom = .12f;

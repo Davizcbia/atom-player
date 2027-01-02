@@ -15,6 +15,7 @@ using Marks = std::vector<Beats::Mark>;
 static std::mt19937 dice(7);
 static float rnd() { return std::uniform_real_distribution<float>(-1, 1)(dice); }
 struct Truth { std::vector<double> kick, snare, beat; };
+static std::vector<double> gHats; // where a hat was put
 
 static void kick(Wave& w, double at, float v, double from = 190, double to = 48, double hold = 0.16, float click = 0.35f)
 {
@@ -38,6 +39,7 @@ static void snare(Wave& w, double at, float v, double tone = 190, double len = 0
 }
 static void hat(Wave& w, double at, float v, double len = 0.03)
 {
+    gHats.push_back(at);
     float h1 = 0, w1 = 0, h2 = 0, w2 = 0;
     for (int i = 0, o = int(at * R); i < int(len * 5 * R) && o + i < int(w.size()); ++i) {
         const float n = rnd(); h1 = 0.45f * (h1 + n - w1); w1 = n; h2 = 0.45f * (h2 + h1 - w2); w2 = h1;
@@ -236,30 +238,31 @@ int main(int argc, char** argv)
 {
     const double len = 60, from = 8;
     const std::string only = argc > 1 ? argv[1] : "";
+    bool pure = false, more = false; for (int i = 2; i < argc; ++i) { pure |= std::string(argv[i]) == "pure"; more |= std::string(argv[i]) == "-v"; }
     printf("%-14s| old  found right | new  found right late | kick found right | snare found right | bpm want  got sure | beat found right late spread | extra hits on the grid\n", "");
     double sum[8] = {};
     int count = 0;
     for (auto& s : songs(len)) {
         if (!only.empty() && only != "all" && s.name.find(only) == std::string::npos) continue;
-        Wave w(size_t(len * R)); Truth t;
+        Wave w(size_t(len * R)); Truth t; gHats.clear();
         s.make(w, t, 60 / s.bpm);
         for (float& x : w) x *= 0.001f; // as faint as in a test with a real player
         std::vector<double> any = t.kick;
         any.insert(any.end(), t.snare.begin(), t.snare.end());
-        Beats b(R);
-        Marks k, sn, h, g;
+        Beats b(R); b.pure = pure;
+        Marks k, sn, h, g, ht; b.hats = &ht;
         b.kicks = &k; b.snares = &sn; b.hits = &h; b.grid = &g;
         for (size_t i = 0; i < w.size(); i += 480) b.feed(&w[i], int(std::min<size_t>(480, w.size() - i)));
         const auto end = b.take();
         const Marks old = oldWay(w);
-        const Score o = judge(old, any, from), n = judge(h, any, from), ks = judge(k, t.kick, from), ss = judge(sn, t.snare, from), gr = judge(g, t.beat, from);
+        const Score o = judge(old, any, from), n = judge(h, any, from), ks = judge(k, t.kick, from), ss = judge(sn, t.snare, from), gr = judge(g, t.beat, from), hs = judge(ht, gHats, from);
         int extra = 0, onGrid = 0;
         for (auto& q : h) { if (q.at < from) continue; bool f = false, on = false; for (double x : any) f |= fits(q.at, x); for (double x : t.beat) on |= fits(q.at, x); if (!f) { ++extra; onGrid += on; } }
         printf("%-14s|      %5.1f %5.1f |      %5.1f %5.1f %4.0f |      %5.1f %5.1f |       %5.1f %5.1f | %5.0f %7.1f %.2f |      %5.1f %5.1f %4.0f %4.0f    | %d of %d", s.name.c_str(), o.found, o.right, n.found, n.right, n.late, ks.found, ks.right, ss.found, ss.right, s.bpm, end.bpm, end.sure, gr.found, gr.right, gr.late, gr.spread, onGrid, extra);
         if (t.kick.empty()) printf("   hits: old %d, new %d", int(old.size()), int(h.size()));
-        printf("\n");
+        printf(" | hat %5.1f %5.1f\n", hs.found, hs.right);
         if (!t.kick.empty()) { const double v[8] = {o.found, o.right, n.found, n.right, ks.found, ks.right, ss.found, ss.right}; for (int i = 0; i < 8; ++i) sum[i] += v[i]; ++count; }
-        if (argc > 2) { // what went wrong where, as places in the bar
+        if (more) { // what went wrong where, as places in the bar
             auto list = [&](const char* what, const Marks& got, const std::vector<double>& want) {
                 int c = 0;
                 printf("%s missed:", what);

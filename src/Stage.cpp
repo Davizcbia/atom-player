@@ -497,6 +497,13 @@ bool Stage::lightData(const Look& look, const QMatrix4x4& whole, const QMatrix4x
 
 void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& look, float dt, Over* over)
 {
+    QRhiRenderTarget* const first = calmly_ ? calm_.begin(rhi_, finalPass_, target) : nullptr;
+    show(cb, first ? first : target, look, dt, over);
+    if (first) calm_.end(cb, target, dt, output_.format == Output::Linear, output_.white);
+}
+
+void Stage::show(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& look, float dt, Over* over)
+{
     if (!draw_ || size_.isEmpty()) return;
     dt = std::clamp(dt, 0.0005f, 1 / 30.f);
     time_ += dt;
@@ -674,7 +681,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     }
     // The places after the Sphere shows: alone, the particles are not worked out either.
     const bool domed = look.dome && look.domeOn > 0.001f && look.domeShot && look.domeShot->which && dome.ready(look.domeShot->which) && !(look.shape == 33 && look.film > 0.001f);
-    if (!domed) { dome.step(u); dome.warm(); }
+    if (!domed) { dome.step(u); dome.warm(); dome.rest(dt); }
     if (domed && look.domeOn > 0.999f) {
         dome.prepare(cb, u, *look.domeShot, output_, 1.f);
         if (u) { cb->resourceUpdate(u); u = nullptr; }
@@ -746,7 +753,7 @@ void Stage::frame(QRhiCommandBuffer* cb, QRhiRenderTarget* target, const Look& l
     if (bird && look.film > 0.001f) phoenix_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
     else if (whirl && look.film > 0.001f) goBack_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
     else if (egg && look.film > 0.001f) film_.prepare(cb, fu, look.filmAt, look.filmFade, output_, look.film);
-    else if (filmOk_) film_.bake(cb, fu); // its clouds, a little at a time from the start, so they are there when the song is (about 3 s)
+    else if (filmOk_ && filmWanted_) film_.bake(cb, fu); // its clouds, a little at a time from the start, so they are there when the song is (about 3 s)
     if (domed) dome.prepare(cb, fu, *look.domeShot, output_, look.domeOn);
     if (fu) cb->resourceUpdate(fu);
     cb->beginPass(target, Qt::black, {1.f, 0});

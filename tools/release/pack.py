@@ -9,7 +9,7 @@ def sha(b): return hashlib.sha256(b).hexdigest()
 def files(d):
     for r,_,n in os.walk(d):
         for f in n: yield os.path.relpath(os.path.join(r,f),d).replace('\\','/')
-def mine(p): return p.lower()=='settings.ini' or p.lower().endswith('.log') or p.lower().split('/')[0] in ('logos','update') # the person's own: never in a package
+def mine(p): return p.lower()=='settings.ini' or p.lower().endswith('.log') or p.lower().split('/')[0] in ('logos','update','songs') # the person's own: never in a package
 def read(p): return open(p,'rb').read()
 def mark(d,v): open(d+'/release.txt','w',newline='\n').write(v+' '+sha(read(d+'/AtomPlayer.exe'))+'\n')
 if __name__=='__main__':

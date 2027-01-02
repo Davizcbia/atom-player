@@ -1,18 +1,21 @@
 #pragma once
 #include "DomeDirector.h"
+#include "Recall.h"
 #include "Wall.h"
 #include <QString>
 #include <QVector3D>
+#include <map>
 
 // What the music is doing right now, each 0 .. 1. hit: above 0 only in the moment of a beat (its strength).
 // This is all the picture ever learns about the sound; AM Player's Beat can fill it later.
 struct Features {
     float bass = 0, mid = 0, high = 0, loud = 0, hit = 0;
     float deep = 0.5f; // how much of all the sound is bass, over some seconds
-    float kick = 0, snare = 0; // like hit, for the two kinds of drum
+    float kick = 0, snare = 0, hat = 0; // like hit, for each kind of drum; hats are in no hit
     bool onBeat = false;       // the hit falls on the steady beat, not between
     float bpm = 0, sure = 0;   // how fast the beat goes, and how certain that is (0: not known)
     float four = 0;            // how far every beat carries a kick
+    int bar = -1;              // which beat of its bar it is, 0 .. 3; -1 not known
     float level = 1;           // how loud in fact, not against the loudest of late: 0 nothing sounds (paused, between songs); 1 not known
 };
 
@@ -44,6 +47,7 @@ struct Look {
     float world = 0, worldAge = 0, strands = 46; // what is built around the subject
     int shape = 1;                               // 1 bowl, 2 arches, 3 strings, 4 rings, 5 dome, 6 fountain, 7 flakes, 8 smoke, 9 the artist's mark, 10 stars, 11 a ball of light with beams, 12 clouds, 13 loudspeakers, 14 dust with balls of light, 15 an eye, 16 open land, 17 stage lamps, 18 screens (only dust here), 19 the speed of light, 20 rings that come nearer, 22 a black hole, 23 two galaxies, 24 a ball of threads, 25 the glow over the edge of a world, 26 feathers, 27 a rope of light, 28 balls of light joined by rods, 29 current, 30 a ball of flakes that light falls on, 31 lines from pole to pole, 32 broken rings that run outwards
     int markPick = 0; // which of the marks is shown
+    int domePick = 0; // the same for the places after the Sphere shows: they have turns of their own (DomeTurns)
     float sign = 0, mark = 0, ghost = 0;         // the mark: small above the subject; how far the large one has come apart; the subject is not there
     float trace = 0, dust = 0; // the mark: only strokes that run along it are lit; how much dust it stands in
     float twins[4] = {0, 0, 1, 1}; // the two galaxies: 0 only their cores .. 1 open; 0 side by side .. 1 one above the other; how much of them is lit; how white they are
@@ -166,6 +170,12 @@ public:
     void eggLater(bool later) { later_ = later; }
     bool eggWaits() const { return asked_.on; }
     void setMild(bool mild) { mild_ = mild; } // no hard flicker
+    // A song that was heard before (Recall.h): its parts, and where in it we are (each picture; below 0: not known). Then the great parts begin when they begin,
+    // what leads up to them is known to be a build, the same chorus has the same place, and the last great one the greatest.
+    void setParts(std::vector<Part> parts) { parts_ = std::move(parts); begun_ = quieted_ = -1; placeFor_.clear(); due_ = -1; }
+    void songAt(double at) { tuneAt_ = at; }
+    bool led() const { return led_; }
+    int partNow() const { return partNow_; }
     void setDome(bool ready) { domeReady_ = ready; } // Dome has made its places
     void setAspect(float wide) { aspect_ = wide; } // the window's width by its height
     double eggTime() const { return show_; }
@@ -188,9 +198,16 @@ private:
     void enter(Scene s);
     void dome(double dt, const Features& f);
     DomeDirector director_;
+    std::vector<Part> parts_; std::map<int, int> placeFor_; // which place a kind of loud part has
+    double tuneAt_ = -1; bool led_ = false; float hatNow_ = 0, hatWas_ = 0; double offBar_ = 0, toLoud_ = 1e9; int partNow_ = -1, begun_ = -1, quieted_ = -1, due_ = -1; // due_: the place that is to come, whatever the lists say
+    void lead(const Features& f);
+    Scene finale() const;
     bool mild_ = true, domeReady_ = false, domeDrop_ = false, domeLate_ = false;
     float domeIn_ = 0;
     double domeSwift_ = 0.45;
+    double openAt_ = 9, openFor_ = 0; bool openOver_ = false; // a place opens out of the middle: since when, how long that takes, over the scene before or out of the black
+    double turnAge_ = 0, turnBar_ = 0;                        // since the last name or mark of the song; the bar
+    void nextTurn() { ++look.domePick; turnAge_ = 0; }
     void running(double dt, const Features& f);
     int eggWhich_ = 0;
     struct Asked { bool on = false, playing = true; double at = -1, wall = -1, length = 0; } asked_;
